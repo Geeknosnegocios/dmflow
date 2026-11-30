@@ -8,20 +8,15 @@ import { readAndClearFlash } from "@/lib/flash";
 import { requireProfile } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import type { Account } from "@/types/db";
+import { getSelectedAccount } from "@/lib/selected-account";
 
 async function getAppStatus(userId: string) {
-  const sb = supabaseAdmin();
-  const { data } = await sb
-    .from("accounts")
-    .select("ig_username, ig_token_expires_at, active")
-    .eq("owner_user_id", userId)
-    .eq("active", true)
-    .limit(1)
-    .maybeSingle<Pick<Account, "ig_username" | "ig_token_expires_at" | "active">>();
+  const data = await getSelectedAccount(userId);
 
   if (!data) {
     return { tone: "dim" as const, label: "Sem conta", username: null };
   }
+  if (!data.active) return { tone: "dim" as const, label: "Automações desligadas", username: data.ig_username };
   const daysLeft = data.ig_token_expires_at
     ? Math.round(
         (new Date(data.ig_token_expires_at).getTime() - Date.now()) / 86400000

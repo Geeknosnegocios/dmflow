@@ -40,6 +40,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "account not found" }, { status: 404 });
   }
 
+  if (!account.active || account.ig_username?.toLowerCase() === "andreyogeek") {
+    return NextResponse.json({ error: "Automações desligadas. Teste de DM exige aprovação separada." }, { status: 409 });
+  }
+
   // Fetch own IG user id (for Instagram Login, /me returns IG user id to self-message)
   let recipientId: string | null = null;
   try {
