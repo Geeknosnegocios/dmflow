@@ -4,6 +4,7 @@ import { sendDirectMessage } from "@/lib/meta";
 import { buildTrackedButtons, resolveBaseUrl } from "@/lib/tracking";
 import { interpolate } from "@/lib/placeholders";
 import type { Account, Rule } from "@/types/db";
+import { canSendFollowup } from "@/lib/instagram-connection";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,14 +26,24 @@ export async function GET(req: NextRequest) {
   const baseUrl = resolveBaseUrl(req);
   const now = new Date().toISOString();
 
-  const { data: pending } = await sb
-    .from("followups")
-    .select("*")
-    .is("sent_at", null)
-    .is("skipped_reason", null)
-    .lte("scheduled_for", now)
-    .order("scheduled_for", { ascending: true })
-    .limit(50);
+  // Read all required pages before sending: writes would move offset-based pages.
+  // Incompatible account/rule relations remain untouched without starving later work.
+  const pending: any[] = [];
+  for (let offset = 0; pending.length < 50; offset += 50) {
+    const { data: page, error } = await sb.from("followups")
+      .select("*, account:accounts!inner(id,active,ig_username), rule:rules!inner(id,active,account_id)")
+      .eq("account.active", true).neq("account.ig_username", "andreyogeek").eq("rule.active", true)
+      .is("sent_at", null).is("skipped_reason", null).lte("scheduled_for", now)
+      .order("scheduled_for", { ascending: true }).order("id", { ascending: true })
+      .range(offset, offset + 49);
+    if (error) return NextResponse.json({ error: "followup lookup failed" }, { status: 503 });
+    for (const item of page ?? []) {
+      if (item.rule?.account_id !== item.account_id) continue;
+      pending.push(item);
+      if (pending.length === 50) break;
+    }
+    if (!page || page.length < 50) break;
+  }
 
   const results: any[] = [];
 
@@ -54,6 +65,11 @@ export async function GET(req: NextRequest) {
         .update({ skipped_reason: "rule_or_account_missing" })
         .eq("id", followup.id);
       results.push({ id: followup.id, status: "skipped", reason: "missing" });
+      continue;
+    }
+
+    if (!canSendFollowup(account, rule, followup.account_id)) {
+      results.push({ id: followup.id, status: "deferred", reason: "automation_disabled" });
       continue;
     }
 

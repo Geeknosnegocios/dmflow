@@ -5,20 +5,30 @@ import { SubmitButton } from "@/components/submit-button";
 import { setFlash } from "@/lib/flash";
 import type { Account } from "@/types/db";
 import { revalidatePath } from "next/cache";
+import { requireProfile } from "@/lib/auth";
+import { ACCOUNT_COOKIE, getOwnedAccounts, getSelectedAccount, requireOwnedAccount } from "@/lib/selected-account";
+import { cookies } from "next/headers";
+import crypto from "node:crypto";
 
 export const dynamic = "force-dynamic";
 
 async function updateAccount(formData: FormData) {
   "use server";
+  const profile = await requireProfile();
   const sb = supabaseAdmin();
   const id = String(formData.get("id"));
-  const name = String(formData.get("name") ?? "").trim();
-  const notifyEmail = String(formData.get("notify_email") ?? "").trim() || null;
+  const existing = await requireOwnedAccount(profile.id, id);
+  const name = String(formData.get("name") ?? existing.name).trim();
+  const notifyEmail = String(formData.get("notify_email") ?? existing.notify_email ?? "").trim() || null;
   const active = formData.get("active") === "on";
-  const webhookUrl = String(formData.get("outgoing_webhook_url") ?? "").trim() || null;
-  const webhookSecret = String(formData.get("outgoing_webhook_secret") ?? "").trim() || null;
-  const sentimentFilter = formData.get("sentiment_filter_enabled") === "on";
-  const sentimentMin = Number(formData.get("sentiment_min_confidence") ?? 0.7);
+  if (active && !existing.active) {
+    await setFlash({ kind: "error", message: "A ativação de automações exige aprovação separada." });
+    return;
+  }
+  const webhookUrl = String(formData.get("outgoing_webhook_url") ?? existing.outgoing_webhook_url ?? "").trim() || null;
+  const webhookSecret = String(formData.get("outgoing_webhook_secret") ?? existing.outgoing_webhook_secret ?? "").trim() || null;
+  const sentimentFilter = formData.has("sentiment_min_confidence") ? formData.get("sentiment_filter_enabled") === "on" : existing.sentiment_filter_enabled;
+  const sentimentMin = Number(formData.get("sentiment_min_confidence") ?? existing.sentiment_min_confidence ?? 0.7);
 
   const { error } = await sb
     .from("accounts")
@@ -31,10 +41,10 @@ async function updateAccount(formData: FormData) {
       sentiment_filter_enabled: sentimentFilter,
       sentiment_min_confidence: sentimentMin,
     })
-    .eq("id", id);
+    .eq("id", id).eq("owner_user_id", profile.id).eq("active", existing.active).select("id").single();
 
   if (error) {
-    await setFlash({ kind: "error", message: `Falha: ${error.message}` });
+    await setFlash({ kind: "error", message: "Não foi possível salvar as configurações." });
   } else {
     await setFlash({ kind: "success", message: "Configurações salvas" });
   }
@@ -44,10 +54,13 @@ async function updateAccount(formData: FormData) {
 
 async function rotateVerifyToken(formData: FormData) {
   "use server";
+  const profile = await requireProfile();
   const sb = supabaseAdmin();
   const id = String(formData.get("id"));
-  const newToken = `dmflow_verify_${Math.random().toString(36).slice(2, 18)}`;
-  await sb.from("accounts").update({ verify_token: newToken }).eq("id", id);
+  await requireOwnedAccount(profile.id, id);
+  const newToken = `dmflow_verify_${crypto.randomBytes(24).toString("hex")}`;
+  const { error } = await sb.from("accounts").update({ verify_token: newToken }).eq("id", id).eq("owner_user_id", profile.id).select("id").single();
+  if (error) { await setFlash({ kind: "error", message: "Não foi possível rotacionar o token." }); return; }
   await setFlash({
     kind: "warn",
     message: "Token rotacionado. Atualiza no Meta dashboard agora!",
@@ -55,21 +68,28 @@ async function rotateVerifyToken(formData: FormData) {
   revalidatePath("/dashboard/settings");
 }
 
-export default async function SettingsPage() {
-  const sb = supabaseAdmin();
-  const { data: account } = await sb
-    .from("accounts")
-    .select("*")
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle<Account>();
+async function selectAccount(formData: FormData) {
+  "use server";
+  const profile = await requireProfile();
+  const id = String(formData.get("account_id") ?? "");
+  await requireOwnedAccount(profile.id, id);
+  (await cookies()).set(ACCOUNT_COOKIE, id, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 30 * 86400 });
+  revalidatePath("/dashboard", "layout");
+}
+
+export default async function SettingsPage({ searchParams }: {
+  searchParams: Promise<{ connected?: string; ig_error?: string }>
+}) {
+  const profile = await requireProfile();
+  const [account, accounts, params] = await Promise.all([getSelectedAccount(profile.id), getOwnedAccounts(profile.id), searchParams]);
 
   if (!account) {
     return (
       <div className="space-y-6">
         <h1 className="text-4xl font-bold tracking-tight">Settings</h1>
         <div className="text-dim-2 text-sm">
-          Nenhuma conta cadastrada ainda.
+          Nenhuma conta selecionada. <a href="/auth/instagram/start" className="text-accent">Conectar @andrey.geek com automações desligadas</a>
+          {params.ig_error && <p role="alert">{params.ig_error}</p>}
         </div>
       </div>
     );
@@ -98,6 +118,17 @@ export default async function SettingsPage() {
           Conta · notificações · integrações
         </p>
       </header>
+      {params.ig_error && <p role="alert" className="text-danger">{params.ig_error}</p>}
+      {params.connected === "1" && <p role="status">Conta conectada. Automações desligadas; nenhum webhook, regra ou fila foi ativado.</p>}
+      <form action={selectAccount} className="flex flex-wrap gap-3 items-center">
+        <label htmlFor="selected-account">Conta exibida em Settings e no cabeçalho</label>
+        <select id="selected-account" name="account_id" defaultValue={account.id} className="bg-bg-1 border border-line rounded p-2">
+          {accounts.map(item => <option key={item.id} value={item.id}>@{item.ig_username} · {item.active ? "automações ativas" : "automações desligadas"}</option>)}
+        </select>
+        <SubmitButton pendingLabel="Selecionando…">Selecionar</SubmitButton>
+        <a href="/auth/instagram/start" className="text-accent">Conectar @andrey.geek</a>
+      </form>
+      <p role="status">{account.active ? "Automações ativas nesta conta." : "Credencial conectada · automações desligadas. Ativação exige aprovação separada."}</p>
 
       {/* Account card */}
       <Card>
@@ -148,11 +179,12 @@ export default async function SettingsPage() {
                 type="checkbox"
                 name="active"
                 defaultChecked={account.active}
+                disabled={!account.active}
                 className="h-4 w-4 rounded border-line-2 bg-bg-1 accent-accent"
               />
               <span>Regras ativas</span>
               <span className="text-tiny text-dim-2">
-                · desativar pausa todas as automações
+                · ativação exige aprovação separada
               </span>
             </label>
             <SubmitButton

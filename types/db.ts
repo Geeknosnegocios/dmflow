@@ -1,5 +1,6 @@
 export type Account = {
   id: string;
+  owner_user_id: string | null;
   name: string;
   ig_business_id: string;
   ig_username: string | null;
