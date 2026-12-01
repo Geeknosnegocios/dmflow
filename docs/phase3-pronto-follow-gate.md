@@ -28,4 +28,6 @@ Disable only the test rule first. If necessary disable only the new named Supaba
 
 Authorization: Geek Instagram relayed the Geek's “Programar e publicar” approval on 01/12 (message efb352ba-18cf-40b3-9e70-1c72ecdbe603): phases 1–3, reviewed database changes, required worker and controlled tester E2E; no public campaigns, old queues, posts, Meta mode/fields, business verification or spending. The earlier local-only restriction was superseded by that scoped approval.
 
-Applied migration filenames for phases 1/2 are aligned to the versions returned by Supabase migration history, without editing their SQL. The phase 3 file will likewise be aligned after the provider returns its application version.
+Applied migration filenames for phases 1/2 are aligned to the versions returned by Supabase migration history, without editing their SQL. Phase 3 is aligned to provider version 20261201124632 as well.
+
+Internal flow state delivered means the material send was accepted by Meta, not an inbox delivery/read receipt. The controlled destination must confirm receipt separately.
