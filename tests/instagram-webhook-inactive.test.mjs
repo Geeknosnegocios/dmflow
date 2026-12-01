@@ -3,36 +3,46 @@ import test from 'node:test';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import crypto from 'node:crypto';
+import { verifyMetaSignature } from '../lib/signature.ts';
 
 // Execute the actual route with isolated storage and fail on any outbound work.
-function fixture({ active = false, lookupError = false, found = true, signatureValid = true } = {}) {
-  const state = { signatureChecks: 0, updates: 0, queries: [] };
-  const account = { id: 'fixture-account', active, app_secret: 'fixture-secret' };
+function fixture({ active = false, lookupError = false, found = true, signatureValid = true, receiveOnly = false } = {}) {
+  const state = { signatureChecks: 0, updates: 0, queries: [], updateValues: [] };
+  const account = { id: receiveOnly ? '40e19ad6-aee2-4197-ae0d-73a5570f9ccf' : 'fixture-account', active, app_secret: 'fixture-secret',
+    ig_username: 'andrey.geek', ig_business_id: '17841466323195661', app_id: '2244869129392110' };
   const forbidden = () => { throw new Error('Unexpected outbound work'); };
   const db = { from(table) {
     assert.ok(['accounts', 'raw_webhooks'].includes(table), `Unexpected processing: ${table}`);
     const filters = [];
     state.queries.push({ table, filters });
     return {
-      select() { return this; }, eq(key, value) { filters.push([key, value]); return this; },
+      select() { return this; }, eq(key, value) { filters.push([key, value]); return this; }, or() { return this; },
       is() { return this; }, limit() { return this; },
-      insert: async () => ({ error: null }),
-      update() { state.updates++; return this; },
+      insert() { return { select() { return this; }, single: async () => ({ data: { id: 'this-receipt' }, error: null }), then: resolve => resolve({ error: null }) }; },
+      update(value) { state.updates++; state.updateValues.push(value); return this; },
       async maybeSingle() {
         if (lookupError) return { data: null, error: { message: 'fixture database failure' } };
         // GET honors every filter; POST deliberately returns the account even if
         // its active filter is lost/ignored, to verify the in-memory safety gate.
         const token = filters.find(([key]) => key === 'verify_token');
-        const matches = found && (!token || (token[1] === 'fixture-verify' &&
+        const objectId = filters.find(([key]) => key === 'ig_business_id');
+        const matches = found && (!receiveOnly || !objectId || objectId[1] === account.ig_business_id) && (!token || (token[1] === 'fixture-verify' &&
           filters.every(([key, value]) => key !== 'active' || value === active)));
         return { data: matches ? account : null, error: null };
       },
     };
   } };
+  const rolloutModule = { exports: {} };
+  const rolloutPath = new URL('../lib/instagram-webhook-rollout.ts', import.meta.url);
+  if (fs.existsSync(rolloutPath)) vm.runInNewContext(ts.transpileModule(fs.readFileSync(rolloutPath, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { module: rolloutModule, exports: rolloutModule.exports });
   const stubs = {
     'next/server': { NextResponse: class extends Response { static json(body) { return Response.json(body); } } },
     '@/lib/supabase': { supabaseAdmin: () => db },
-    '@/lib/signature': { verifyMetaSignature: () => { state.signatureChecks++; return signatureValid; } },
+    '@/lib/signature': { verifyMetaSignature: (body, signature, secret) => { state.signatureChecks++; return receiveOnly ? verifyMetaSignature(body, signature, secret) : signatureValid; } },
+    '@/lib/instagram-webhook-rollout': rolloutModule.exports,
     '@/lib/comment-rules': { isOwnInstagramComment: () => false, permitsTestComment: forbidden, publicReplyFor: forbidden },
     '@/lib/match': { pickRule: forbidden },
     '@/lib/meta': { replyToComment: forbidden, sendPrivateReply: forbidden, sendDirectMessage: forbidden },
@@ -92,7 +102,39 @@ test('inactive POST acknowledges comments and messages without signature process
   assert.deepEqual(await response.json(), { ok: true });
   assert.equal(f.state.signatureChecks, 0);
   assert.equal(f.state.updates, 0);
-  assert.ok(f.state.queries.find(q => q.table === 'accounts').filters.some(([key, value]) => key === 'active' && value === true));
+});
+
+test('approved inactive account verifies real HMAC but cannot run handlers, even on a valid notification', async () => {
+  const rawBody = JSON.stringify({ object: 'instagram', entry: [{ id: '17841466323195661',
+    changes: [{ field: 'comments', value: { id: 'comment', text: 'KEYWORD' } }],
+    messaging: [{ sender: { id: 'person' }, message: { text: 'KEYWORD' } }],
+  }] });
+  for (const secret of ['fixture-secret', 'wrong-secret']) {
+    const f = fixture({ receiveOnly: true });
+    const signature = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+    const response = await f.route.POST(new Request('https://fixture.test/', {
+      method: 'POST', headers: { 'x-hub-signature-256': signature }, body: rawBody,
+    }));
+    assert.equal(response.status, 200);
+    assert.equal(f.state.signatureChecks, 1);
+    assert.equal(f.state.updates, 1);
+    assert.equal(f.state.updateValues[0].signature_valid, secret === 'fixture-secret');
+    const update = f.state.queries.find(q => q.table === 'raw_webhooks' && q.filters.length);
+    assert.ok(update.filters.some(([key, value]) => key === 'id' && value === 'this-receipt'));
+  }
+});
+
+test('approved account receives its own diagnostic even when it is not the first batch entry', async () => {
+  const rawBody = JSON.stringify({ object: 'instagram', entry: [
+    { id: 'unrelated', changes: [] },
+    { id: '17841466323195661', changes: [{ field: 'comments', value: { id: 'comment' } }] },
+  ] });
+  const f = fixture({ receiveOnly: true });
+  const signature = 'sha256=' + crypto.createHmac('sha256', 'fixture-secret').update(rawBody).digest('hex');
+  await f.route.POST(new Request('https://fixture.test/', { method: 'POST', body: rawBody, headers: { 'x-hub-signature-256': signature } }));
+  assert.equal(f.state.signatureChecks, 1);
+  const ownReceipts = f.state.queries.filter(q => q.table === 'raw_webhooks');
+  assert.equal(ownReceipts.length, 3); // request receipt, approved entry receipt, exact-id update
 });
 
 test('active POST still validates the signature and never processes an invalid one', async () => {

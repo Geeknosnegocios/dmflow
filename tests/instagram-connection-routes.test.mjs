@@ -146,6 +146,8 @@ test('subscribe GET only inspects an explicitly owned account; POST cannot activ
     } },
     '@/lib/meta': { subscribeApp: async () => { subscribed++; },
       getSubscribedApps: async () => { inspections++; return { ok: true }; }, whoAmI: async () => ({ ok: true }) },
+    '@/lib/instagram-webhook-rollout': {},
+    '@/lib/supabase': {},
   });
   assert.equal((await route.GET(new Request('https://dmflow.vercel.app/api/admin/subscribe'))).status, 400);
   assert.equal((await route.GET(new Request('https://dmflow.vercel.app/api/admin/subscribe?account_id=foreign'))).status, 403);
