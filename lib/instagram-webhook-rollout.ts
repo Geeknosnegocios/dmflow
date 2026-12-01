@@ -42,7 +42,9 @@ export async function subscribeReceiveOnly(account: Account) {
     const readback = await graph(`/${IG_ACCOUNT_ID}/subscribed_apps`, account.ig_access_token);
     if (Array.isArray(readback.data)) apps = readback.data;
   } catch { /* accepted, awaiting reconciliation */ }
-  const fields = apps?.filter(app => app.id === APP_ID).flatMap(app => app.subscribed_fields ?? []) ?? [];
+  // The account-scoped endpoint returned a different opaque provider ID in
+  // production. A sole subscription is unambiguous; do not guess among several.
+  const fields = apps?.length === 1 ? apps[0].subscribed_fields ?? [] : [];
   return {
     account_id: account.id, automation_active: false, subscription_accepted: true,
     requested_fields: FIELDS, observed_fields: fields,
