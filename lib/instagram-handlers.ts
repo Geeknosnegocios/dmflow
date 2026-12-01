@@ -145,7 +145,7 @@ export async function handleComment(
         : collectButtons(rule);
 
     const trackedButtons =
-      !existing?.dm_sent && originalButtons.length > 0
+      !rule.follow_gate && !existing?.dm_sent && originalButtons.length > 0
         ? await buildTrackedButtons({
             buttons: originalButtons,
             accountId: account.id,
@@ -161,7 +161,7 @@ export async function handleComment(
       username: value.from?.username ?? null,
     });
 
-    const dm = await sendPrivateReply({
+    const dm = existing?.dm_sent ? {ok:false as const,error:"already_accepted"} : await sendPrivateReply({
       context: { accountId: account.id, ruleId: rule.id, eventId, sourceId: commentId },
       commentId,
       message: personalizedMsg,
@@ -274,7 +274,7 @@ export async function handleMessage(
 ) {
   const senderId: string | undefined = msg.sender?.id;
   const recipientId: string | undefined = msg.recipient?.id;
-  if (!senderId || !recipientId) return;
+  if (!senderId || !recipientId || ![account.ig_business_id,account.ig_page_id].includes(recipientId)) return;
 
   // Skip echoes (messages sent BY the account)
   if (senderId === account.ig_business_id || msg.message?.is_echo) return;
@@ -302,6 +302,8 @@ export async function handleMessage(
   const isFirstDm = inbound?.[0]?.is_first_dm === true || existing?.matched_keyword === '[first_dm]';
 
   if(await processFollowGateMessage(sb,account,msg,baseUrl,allowedRuleIds,existing))return;
+
+  if(existing?.dm_sent)return;
 
   // Priority: story_reply > first_dm welcome
   let rule: Rule | null = null;
@@ -397,7 +399,7 @@ export async function handleMessage(
   try {
     const ures = await fetch(
       `https://graph.instagram.com/v25.0/${senderId}?fields=username`,
-      { headers: { Authorization: `Bearer ${account.ig_access_token}` } }
+      { headers: { Authorization: `Bearer ${account.ig_access_token}` }, signal: AbortSignal.timeout(8_000) }
     );
     if (ures.ok) senderUsername = (await ures.json())?.username ?? null;
   } catch {}

@@ -34,3 +34,21 @@ test('two distinct PRONTO messages cannot reserve two final deliveries for one s
   assert.equal((await d.query('select count(*)::int n from dmflow.automation_actions')).rows[0].n,1);
  }finally{await d.close();}
 });
+test('an accepted historical event without a new action ledger can never be sent again',async()=>{
+ const d=await createAutomationDb(3);try{
+  await d.exec('update dmflow.events set dm_sent=true');
+  assert.equal((await d.query("select dmflow.claim_automation_action($1,$2,$3,'private_reply','comment','comment') as id",[account,rule,event])).rows[0].id,null);
+ }finally{await d.close();}
+});
+test('one account has only one live worker job and expired comment jobs never call a handler',async()=>{
+ const d=await createAutomationDb(3);try{
+  const enqueue=(id)=>d.query("select dmflow.enqueue_automation_job($1,'comment',$2,$3::jsonb)",[account,id,JSON.stringify({id})]);
+  await enqueue('one');await enqueue('two');
+  const jobs=(await d.query('select * from dmflow.claim_automation_jobs(5)')).rows;assert.equal(jobs.length,1);
+  assert.equal((await d.query('select * from dmflow.claim_automation_jobs(5)')).rows.length,0);
+  await d.query("select dmflow.settle_automation_job($1,$2,'done',null,60)",[jobs[0].id,jobs[0].claim_token]);
+  await d.exec("update dmflow.automation_jobs set created_at=now()-interval '8 days' where state='pending'");
+  assert.equal((await d.query('select * from dmflow.claim_automation_jobs(5)')).rows.length,0);
+  assert.equal((await d.query("select state from dmflow.automation_jobs where source_id='two'")).rows[0].state,'suppressed');
+ }finally{await d.close();}
+});

@@ -1,3 +1,4 @@
+import { validFollowGate } from "@/lib/follow-gate-config";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyApiKey } from "@/lib/api-keys";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest) {
   const { data: accounts } = await sb
     .from("accounts")
     .select("id")
-    .eq("owner_user_id", v.user_id!);
+    .eq("owner_user_id", v.user_id!).neq("ig_username", "andreyogeek");
   const accountIds = (accounts ?? []).map((a: any) => a.id);
 
   if (accountIds.length === 0) {
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
   const { data: accounts } = await sb
     .from("accounts")
     .select("id")
-    .eq("owner_user_id", v.user_id!);
+    .eq("owner_user_id", v.user_id!).neq("ig_username", "andreyogeek");
   const accountIds = (accounts ?? []).map((a: any) => a.id);
   if (accountIds.length === 0) {
     return NextResponse.json({ error: "no account found" }, { status: 400 });
@@ -76,8 +77,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "owned account_id required" }, { status: 400 });
   }
 
-  if(typeof follow_gate!=="boolean" || (follow_gate && (!post_id || trigger_type!=="comment" || typeof follow_prompt!=="string" || !follow_prompt.trim())) ||
-    typeof continuation_keyword!=="string" || !/^[A-Z0-9_]{2,24}$/.test(continuation_keyword)) {
+  if(!validFollowGate({follow_gate,post_id,trigger_type,follow_prompt,continuation_keyword})) {
     return NextResponse.json({error:"follow gate requires a post, opening prompt and uppercase continuation keyword"},{status:400});
   }
   if (!keyword || !dm_message) {

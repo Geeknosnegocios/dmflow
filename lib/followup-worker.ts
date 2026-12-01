@@ -6,7 +6,7 @@ import type { Account, Rule } from "@/types/db";
 import { canSendFollowup } from "@/lib/instagram-connection";
 
 
-export async function processDueFollowups(req: Request) {
+export async function processDueFollowups(req: Request, deadline=Date.now()+20_000) {
   const sb = supabaseAdmin();
   const baseUrl = resolveBaseUrl(req);
   const now = new Date().toISOString();
@@ -33,6 +33,7 @@ export async function processDueFollowups(req: Request) {
   const results: any[] = [];
 
   for (const followup of (pending ?? []) as any[]) {
+    if(Date.now()+9_000>=deadline)break;
     const { data: rule } = await sb
       .from("rules")
       .select("*")
