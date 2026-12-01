@@ -32,7 +32,7 @@ export async function GET(req: Request) {
 
   const reference = crypto.randomUUID();
   let stage: ConnectionStage = "short_token";
-  let diagnostics: { http_status?: number; provider_code?: number; provider_subcode?: number } = {};
+  let diagnostics: { http_status?: number; provider_code?: number; provider_subcode?: number; provider_reason?: string } = {};
   function enter(next: ConnectionStage) { stage = next; diagnostics = {}; }
   async function readProviderResponse(response: Response) {
     diagnostics.http_status = response.status;
@@ -41,6 +41,18 @@ export async function GET(req: Request) {
     for (const [target, value] of [["provider_code", json?.error?.code ?? json?.code],
       ["provider_subcode", json?.error?.error_subcode]] as const) {
       if (typeof value === "number" && Number.isSafeInteger(value)) diagnostics[target] = value;
+    }
+    if (!response.ok) {
+      const message = json?.error?.message ?? json?.error_message;
+      // Classification is a fixed vocabulary; no provider-supplied text leaves this function.
+      diagnostics.provider_reason = typeof message !== "string" ? "unclassified"
+        : /client.?secret|app.?secret|application secret|client credentials/i.test(message) ? "app_credentials"
+        : /platform app|app.?id|application.?id/i.test(message) ? "app_identity"
+        : /access.?token|parse.*token/i.test(message) ? "access_token"
+        : /redirect.?uri/i.test(message) ? "redirect_uri"
+        : /authorization.?code|matching code/i.test(message) ? "authorization_code"
+        : /permission|scope/i.test(message) ? "permissions"
+        : /unsupported.*request/i.test(message) ? "unsupported_request" : "unclassified";
     }
     return json;
   }
