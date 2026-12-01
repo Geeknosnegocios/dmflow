@@ -23,7 +23,7 @@ export async function drainAutomationJobs(sb: any) {
             .eq('account_id',job.account_id).eq('ig_comment_id',job.source_id).maybeSingle();
           if (event.error) throw new Error('event_lookup');
           const actions = await sb.from('automation_actions').select('state,error_code,attempts,started_at')
-            .eq('account_id',job.account_id).eq('source_id',job.source_id);
+            .eq('account_id',job.account_id).eq('event_id',event.data?.id??'00000000-0000-0000-0000-000000000000');
           if (actions.error) throw new Error('outcome_lookup');
           const unresolved = (actions.data??[]).find((a:any)=>a.state==='started'||a.state==='uncertain');
           const retry = (actions.data??[]).find((a:any)=>a.state==='rejected'&&RATE_CODES.has(a.error_code)&&a.attempts<4);
@@ -35,7 +35,7 @@ export async function drainAutomationJobs(sb: any) {
             const rule=await sb.from('rules').select('active,public_reply,public_reply_variants').eq('id',event.data.rule_id).eq('account_id',job.account_id).maybeSingle();
             if(rule.error)throw new Error('rule_lookup');
             if(!rule.data?.active){state='suppressed';reason='rule_disabled';}
-            else if (event.data.dm_state==='not_started' || (event.data.dm_sent && event.data.public_reply_state==='not_started' && (rule.data.public_reply || rule.data.public_reply_variants?.length))) {
+            else if (event.data.dm_state==='not_started' || (job.kind==='comment' && event.data.dm_sent && event.data.public_reply_state==='not_started' && (rule.data.public_reply || rule.data.public_reply_variants?.length))) {
               state='pending';reason='send_budget';
             }
           }
