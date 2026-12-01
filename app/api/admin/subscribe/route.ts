@@ -4,6 +4,7 @@ import { requireOwnedAccount } from "@/lib/selected-account";
 import { getSubscribedApps, whoAmI } from "@/lib/meta";
 import { RECEIVE_ONLY_ACCOUNT_ID, isReceiveOnlyAccount, subscribeReceiveOnly } from "@/lib/instagram-webhook-rollout";
 import { supabaseAdmin } from "@/lib/supabase";
+import { verifyMetaSignature } from "@/lib/signature";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,6 +19,28 @@ export async function GET(req: NextRequest) {
     const account = await requireOwnedAccount(profile.id, accountId);
     if (new URL(req.url).searchParams.get("diagnostics") === "1") {
       if (!isReceiveOnlyAccount(account)) return NextResponse.json({ error: "account outside rollout" }, { status: 403 });
+      const sampleId = new URL(req.url).searchParams.get("sample_receipt_id");
+      if (sampleId) {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sampleId)) {
+          return NextResponse.json({ error: "invalid sample receipt" }, { status: 400 });
+        }
+        const { data: sample, error } = await supabaseAdmin().from("raw_webhooks")
+          .select("id,received_at,ig_object_id,field,matched_account_id,raw_body,signature_header")
+          .eq("id", sampleId).eq("ig_object_id", "0").eq("field", "comments")
+          .maybeSingle();
+        if (error || !sample || sample.ig_object_id !== "0" || sample.field !== "comments" || sample.matched_account_id !== null) {
+          return NextResponse.json({ error: "unassociated synthetic sample unavailable" }, { status: 404 });
+        }
+        if (!account.app_secret || typeof sample.raw_body !== "string" || sample.raw_body.length >= 8000) {
+          return NextResponse.json({ error: "complete signed body unavailable" }, { status: 422 });
+        }
+        return NextResponse.json({ account_id: account.id, automation_active: false, synthetic_sample: {
+          receipt_id: sample.id, received_at: sample.received_at, object_id: "0", field: "comments",
+          signature_present: Boolean(sample.signature_header),
+          signature_valid: sample.signature_header ? verifyMetaSignature(sample.raw_body, sample.signature_header, account.app_secret) : null,
+          target_account_match: false, association_written: false,
+        } });
+      }
       const { data, error } = await supabaseAdmin().from("raw_webhooks")
         .select("id,received_at,field,signature_valid,matched_account_id")
         .eq("ig_object_id", account.ig_business_id).eq("matched_account_id", account.id)
