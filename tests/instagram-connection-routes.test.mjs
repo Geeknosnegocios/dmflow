@@ -7,20 +7,20 @@ import ts from 'typescript';
 import * as connection from '../lib/instagram-connection.ts';
 
 const require = createRequire(import.meta.url);
-function loadRoute(path, stubs, fetchImpl = async () => { throw new Error('Unexpected network request'); }, extra = '') {
+function loadRoute(path, stubs, fetchImpl = async () => { throw new Error('Unexpected network request'); }, extra = '', logger = console) {
   const source = fs.readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source + extra, { compilerOptions: { esModuleInterop: true, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };
   vm.runInNewContext(compiled, {
     module, exports: module.exports, require: id => id in stubs ? stubs[id] : require(id),
-    URL, URLSearchParams, Request, Response, AbortSignal, console, Buffer,
+    URL, URLSearchParams, Request, Response, AbortSignal, console: logger, Buffer,
     process: { env: { META_IG_APP_ID: 'fixture-app', META_IG_APP_SECRET: 'fixture-secret' } }, fetch: fetchImpl,
   }, { filename: path });
   return module.exports;
 }
 function callbackFixture(options = {}) {
   const jar = new Map(Object.entries({ ig_oauth_user: 'owner', ig_oauth_state: 'state', ig_oauth_username: 'andrey.geek' }));
-  const state = { writes: [], fetches: 0, filters: [] };
+  const state = { writes: [], fetches: 0, filters: [], logs: [] };
   const db = { from(table) {
     assert.equal(table, 'accounts');
     let action = 'lookup';
@@ -40,6 +40,11 @@ function callbackFixture(options = {}) {
     '@/lib/selected-account': { ACCOUNT_COOKIE: 'dmflow_selected_account' },
   }, async (url, init) => {
     state.fetches++;
+    if (options.failFetch === state.fetches) {
+      if (options.networkError) throw new Error('fixture-secret fixture-short-token fixture-long-token code=fixture');
+      if (options.invalidJson) return new Response('fixture-secret', { status: 502 });
+      return Response.json({ error: { code: 190, error_subcode: 460, message: 'fixture-secret fixture-short-token code=fixture' } }, { status: 400 });
+    }
     if (state.fetches === 1) {
       assert.equal(init.body.get('redirect_uri'), 'https://dmflow.vercel.app/auth/instagram/callback');
       return Response.json({ access_token: 'fixture-short-token' });
@@ -48,9 +53,36 @@ function callbackFixture(options = {}) {
     assert.equal(init.headers.Authorization, 'Bearer fixture-long-token');
     assert.ok(new URL(url).searchParams.get('fields').split(',').includes('user_id'));
     return Response.json({ id: 'scoped-id', user_id: 'canonical-id', username: options.username ?? 'andrey.geek', account_type: 'BUSINESS' });
-  });
+  }, '', { error: (...args) => state.logs.push(args), info: (...args) => state.logs.push(args) });
   return { state, jar, route, request: new Request('https://dmflow.vercel.app/auth/instagram/callback?code=fixture&state=state') };
 }
+
+test('callback identifies each failed boundary with allowlisted diagnostics and no credentials', async () => {
+  for (const [options, stage] of [
+    [{ failFetch: 1 }, 'short_token'], [{ failFetch: 2 }, 'long_token'],
+    [{ failFetch: 3 }, 'identity'], [{ failFetch: 1, networkError: true }, 'short_token'],
+    [{ failFetch: 2, invalidJson: true }, 'long_token'],
+    [{ username: 'wrong-account' }, 'identity_validation'],
+    [{ lookupError: 'fixture-secret' }, 'account_lookup'],
+    [{ writeError: 'fixture-secret' }, 'account_insert'],
+    [{ existing: { id: 'existing', owner_user_id: 'owner' }, writeError: 'fixture-secret' }, 'account_update'],
+  ]) {
+    const f = callbackFixture(options);
+    const result = await f.route.GET(f.request);
+    const location = new URL(result.headers.get('location'));
+    assert.equal(location.searchParams.get('ig_stage'), stage);
+    const diagnostic = f.state.logs.at(-1)?.[1];
+    assert.equal(diagnostic?.stage, stage);
+    assert.equal(diagnostic?.outcome, 'failed');
+    assert.match(diagnostic?.reference ?? '', /^[0-9a-f-]{36}$/);
+    assert.equal(location.searchParams.get('ig_ref'), diagnostic.reference);
+    if (options.failFetch && !options.networkError) assert.equal(diagnostic.http_status, options.invalidJson ? 502 : 400);
+    if (options.failFetch && !options.networkError && !options.invalidJson) assert.equal(diagnostic.provider_code, 190);
+    const output = JSON.stringify(f.state.logs) + result.headers.get('location');
+    for (const secret of ['fixture-secret', 'fixture-short-token', 'fixture-long-token', 'code=fixture', 'wrong-account']) assert.equal(output.includes(secret), false);
+    assert.equal(f.jar.has('dmflow_selected_account'), false);
+  }
+});
 
 test('actual callback creates only an inactive owned account and selects it after confirmed storage', async () => {
   const f = callbackFixture();
