@@ -6,8 +6,8 @@ const fixture=`
 create role anon; create role authenticated; create role service_role bypassrls;
 create schema dmflow;
 create table dmflow.accounts(id uuid primary key, active boolean, ig_username text);
-create table dmflow.rules(id uuid primary key, account_id uuid, active boolean, triggered_count int default 0,created_at timestamptz default now());
-create table dmflow.events(id uuid primary key,account_id uuid,rule_id uuid,ig_comment_id text unique,ig_user_id text,created_at timestamptz default now(),dm_sent boolean default false,dm_error text,public_reply_sent boolean default false,public_reply_error text);
+create table dmflow.rules(id uuid primary key, account_id uuid, active boolean, triggered_count int default 0,created_at timestamptz default now(),post_id text default 'post');
+create table dmflow.events(id uuid primary key,account_id uuid,rule_id uuid,ig_comment_id text unique,ig_user_id text,ig_media_id text default 'post',created_at timestamptz default now(),dm_sent boolean default false,dm_error text,public_reply_sent boolean default false,public_reply_error text);
 create table dmflow.dm_senders(account_id uuid,ig_user_id text,first_seen_at timestamptz default now(),message_count int default 1,primary key(account_id,ig_user_id));
 create table dmflow.followups(id uuid primary key,event_id uuid,account_id uuid,rule_id uuid,ig_user_id text,scheduled_for timestamptz,sent_at timestamptz,skipped_reason text);
 insert into dmflow.accounts values('${account}',true,'andrey.geek');

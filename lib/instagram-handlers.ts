@@ -1,3 +1,4 @@
+import { reserveFollowGate, processFollowGateMessage } from "./follow-gate";
 import { isOwnInstagramComment, permitsTestComment, publicReplyFor } from "@/lib/comment-rules";
 import { pickRule } from "@/lib/match";
 import { replyToComment, sendPrivateReply, sendDirectMessage } from "@/lib/meta";
@@ -125,6 +126,12 @@ export async function handleComment(
   if (!eventRow?.id) return;
   const eventId = eventRow.id;
 
+  let flowSessionId:string|null=null;
+  if(rule?.follow_gate){
+    flowSessionId=await reserveFollowGate(sb,account,rule,eventId,value.from?.id,value.from?.username);
+    if(!flowSessionId){await sb.from('events').update({dm_state:'suppressed',dm_error:'follow_gate_unavailable'}).eq('id',eventId);return;}
+  }
+
   let publicReplySent = false;
   let publicReplyError: string | null = null;
   let dmSent = false;
@@ -149,7 +156,8 @@ export async function handleComment(
           })
         : [];
 
-    const personalizedMsg = interpolate(picked.message, {
+    const opening = rule.follow_gate ? (rule.follow_prompt || `Siga @${account.ig_username} e responda ${rule.continuation_keyword || 'PRONTO'} para receber o material.`) : picked.message;
+    const personalizedMsg = interpolate(opening, {
       username: value.from?.username ?? null,
     });
 
@@ -157,11 +165,15 @@ export async function handleComment(
       context: { accountId: account.id, ruleId: rule.id, eventId, sourceId: commentId },
       commentId,
       message: personalizedMsg,
-      buttons: trackedButtons.length > 0 ? trackedButtons : null,
+      buttons: !rule.follow_gate && trackedButtons.length > 0 ? trackedButtons : null,
       accessToken: account.ig_access_token,
     });
     dmSent = existing?.dm_sent === true || dm.ok;
     if (!dm.ok) dmError = dm.error;
+    if(flowSessionId && dm.ok){
+      const completed=await sb.rpc('complete_follow_gate_opening',{p_session_id:flowSessionId,p_recipient_id:dm.data.recipient_id});
+      if(completed.error||completed.data!==true)throw new Error('follow_gate_recipient_binding_failed');
+    }
 
     const publicReply = publicReplyFor(rule, commentId);
     if (publicReply && dmSent) {
@@ -195,7 +207,7 @@ export async function handleComment(
   // The action ledger owns outcome writes, including uncertain results.
 
   // Schedule follow-up if configured
-  if (dmSent && rule && rule.followup_delay_hours && rule.followup_message && eventId && value.from?.id) {
+  if (dmSent && rule && !rule.follow_gate && rule.followup_delay_hours && rule.followup_message && eventId && value.from?.id) {
     const scheduled = new Date(
       Date.now() + rule.followup_delay_hours * 3600 * 1000
     ).toISOString();
@@ -288,6 +300,8 @@ export async function handleMessage(
   });
   if (inboundError || (!inbound?.length && !existing)) return;
   const isFirstDm = inbound?.[0]?.is_first_dm === true || existing?.matched_keyword === '[first_dm]';
+
+  if(await processFollowGateMessage(sb,account,msg,baseUrl,allowedRuleIds,existing))return;
 
   // Priority: story_reply > first_dm welcome
   let rule: Rule | null = null;

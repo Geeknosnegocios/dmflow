@@ -53,6 +53,9 @@ export type Rule = {
   followup_delay_hours: number | null;
   followup_message: string | null;
   followup_buttons: DmButton[] | null;
+  follow_gate?: boolean;
+  follow_prompt?: string | null;
+  continuation_keyword?: string;
   test_mode: boolean;
   is_template: boolean;
   platform: string;
