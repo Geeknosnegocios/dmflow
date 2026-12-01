@@ -13,7 +13,7 @@ function fixture({ active = false, lookupError = false, found = true, signatureV
   const account = { id: receiveOnly ? '40e19ad6-aee2-4197-ae0d-73a5570f9ccf' : 'fixture-account', active, app_secret: 'fixture-secret',
     ig_username: 'andrey.geek', ig_business_id: '17841466323195661', app_id: '2244869129392110' };
   const forbidden = () => { throw new Error('Unexpected outbound work'); };
-  const db = { rpc: async (name) => { assert.equal(name, 'record_instagram_inbound'); return { data: [{ is_first_dm: true }], error: null }; }, from(table) {
+  const db = { rpc: async (name) => { assert.ok(['record_instagram_inbound','enqueue_automation_job'].includes(name)); state.enqueues=(state.enqueues??0)+1; return { data: [{ is_first_dm: true }], error: null }; }, from(table) {
     assert.ok((emptyRules ? ['accounts','raw_webhooks','rules','events','dm_senders'] : ['accounts', 'raw_webhooks']).includes(table), `Unexpected processing: ${table}`);
     const filters = [];
     state.queries.push({ table, filters });
@@ -42,8 +42,9 @@ function fixture({ active = false, lookupError = false, found = true, signatureV
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { module: rolloutModule, exports: rolloutModule.exports });
   const stubs = {
-    'next/server': { NextResponse: class extends Response { static json(body) { return Response.json(body); } } },
+    'next/server': { after: () => {}, NextResponse: class extends Response { static json(body) { return Response.json(body); } } },
     '@/lib/supabase': { supabaseAdmin: () => db },
+    '@/lib/automation-worker': { drainAutomationJobs: forbidden },
     '@/lib/signature': { verifyMetaSignature: (body, signature, secret) => { state.signatureChecks++; return receiveOnly ? verifyMetaSignature(body, signature, secret) : signatureValid; } },
     '@/lib/instagram-webhook-rollout': rolloutModule.exports,
     '@/lib/comment-rules': { isOwnInstagramComment: () => false, permitsTestComment: forbidden, publicReplyFor: forbidden },
@@ -89,7 +90,7 @@ test('active account with zero rules cannot send for comment, first DM or story 
     const response=await f.route.POST(new Request('https://fixture.test/',{method:'POST',body:JSON.stringify({entry:[entry]})}));
     assert.equal(response.status,200);
     assert.equal(f.state.signatureChecks,1);
-    assert.ok(f.state.queries.some(q=>q.table==='rules'));
+    assert.equal(f.state.enqueues,1); // processing is deferred; no inline send
   }
 });
 
