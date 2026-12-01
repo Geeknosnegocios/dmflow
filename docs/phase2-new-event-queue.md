@@ -6,7 +6,7 @@ The worker takes two jobs with a 120-second lease. It starts bounded work after 
 
 The minute worker also inspects only followups with automation_version=1 and not_started. Legacy version zero stays untouched. Both JavaScript and the last database reservation enforce the latest real inbound timestamp; an expired window suppresses the new followup. No click opens a window.
 
-Migration: 20261201121207_phase2_new_event_queue.sql, additive. Apply after phase 1 and before deploying this code. Existing CRON_SECRET is required; no secret values change. All worker access requires the bearer secret, not user-agent. No Meta subscription or app-mode change.
+Migration: 20261201122742_phase2_new_event_queue.sql, additive. Apply after phase 1 and before deploying this code. Existing CRON_SECRET is required; no secret values change. All worker access requires the bearer secret, not user-agent. No Meta subscription or app-mode change.
 
 Rollback: revert to the phase 1 application commit and retain the new schema. Remove only the new worker schedule as part of that deployment. Do not delete action/job/attempt records, restart expired processing jobs, or replay uncertain work. Any later reconciliation/send needs a separate approved scope. A request already in flight cannot be recalled by disabling a rule.
 

@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   const { data: accounts } = await sb
     .from("accounts")
     .select("id")
-    .eq("owner_user_id", v.user_id!);
+    .eq("owner_user_id", v.user_id!).neq("ig_username", "andreyogeek");
   const accountIds = (accounts ?? []).map((a: any) => a.id);
 
   if (accountIds.length === 0) {

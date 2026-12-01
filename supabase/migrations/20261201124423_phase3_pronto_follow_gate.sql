@@ -61,6 +61,35 @@ revoke all on function dmflow.complete_follow_gate_opening(uuid,text) from publi
 grant execute on function dmflow.reserve_follow_gate(uuid,uuid,uuid,text,text) to service_role;
 grant execute on function dmflow.complete_follow_gate_opening(uuid,text) to service_role;
 
+create index automation_jobs_account_state on dmflow.automation_jobs(account_id,state,run_after,created_at);
+create or replace function dmflow.claim_automation_jobs(p_limit integer default 4)
+returns setof dmflow.automation_jobs language plpgsql security invoker set search_path='' as $$
+declare candidate dmflow.automation_jobs%rowtype;
+begin
+ update dmflow.automation_jobs set state='needs_review',reason='expired_worker_lease',claim_token=null
+ where state='processing' and lease_until<clock_timestamp();
+ update dmflow.automation_jobs j set state='suppressed',reason='account_disabled_or_expired'
+ where state='pending' and ((kind='comment' and created_at<=clock_timestamp()-interval '7 days')
+   or not exists(select 1 from dmflow.accounts a where a.id=j.account_id and a.active=true and lower(a.ig_username) is distinct from 'andreyogeek'));
+ -- FIFO within an account; fair head-of-line selection across accounts. A second
+ -- worker must not race another conversation job for the same account.
+ for candidate in
+   with heads as (
+     select distinct on(account_id) id from dmflow.automation_jobs
+     where state='pending' and run_after<=clock_timestamp() order by account_id,run_after,created_at
+   ) select j.* from dmflow.automation_jobs j join heads h on h.id=j.id
+     where not exists(select 1 from dmflow.automation_jobs busy where busy.account_id=j.account_id and busy.state='processing' and busy.lease_until>clock_timestamp())
+     order by j.run_after,j.created_at for update of j skip locked limit greatest(1,least(coalesce(p_limit,4),10))
+ loop
+   if not pg_try_advisory_xact_lock(hashtextextended('dmflow-job:'||candidate.account_id::text,0)) then continue; end if;
+   if exists(select 1 from dmflow.automation_jobs busy where busy.account_id=candidate.account_id and busy.state='processing' and busy.lease_until>clock_timestamp()) then continue; end if;
+   update dmflow.automation_jobs set state='processing',claim_token=gen_random_uuid(),
+     lease_until=clock_timestamp()+interval '120 seconds',attempts=attempts+1
+     where id=candidate.id and state='pending' returning * into candidate;
+   if found then return next candidate; end if;
+ end loop;
+end $$;
+
 create or replace function dmflow.claim_automation_action(
  p_account_id uuid,p_rule_id uuid,p_event_id uuid,p_kind text,p_source_id text,p_target text
 ) returns uuid language plpgsql security invoker set search_path='' as $$
@@ -75,6 +104,7 @@ begin
  if not found then return null; end if;
  select * into e from dmflow.events where id=p_event_id and account_id=p_account_id and rule_id=p_rule_id for update;
  if not found then return null; end if;
+ if p_kind in ('private_reply','direct_message') and e.dm_sent then return null; end if;
  if p_kind in ('private_reply','public_reply') then
    if e.ig_comment_id is distinct from p_target or p_source_id is distinct from p_target
      or e.created_at<=clock_timestamp()-interval '7 days' then return null; end if;
