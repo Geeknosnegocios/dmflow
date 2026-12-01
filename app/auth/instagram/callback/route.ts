@@ -32,7 +32,8 @@ export async function GET(req: Request) {
 
   const reference = crypto.randomUUID();
   let stage: ConnectionStage = "short_token";
-  let diagnostics: { http_status?: number; provider_code?: number; provider_subcode?: number; provider_reason?: string } = {};
+  let diagnostics: { http_status?: number; provider_code?: number; provider_subcode?: number; provider_reason?: string;
+    token_family?: "instagram" | "facebook" | "other"; secret_format_valid?: boolean; unsupported_object?: "token_endpoint" | "other" } = {};
   function enter(next: ConnectionStage) { stage = next; diagnostics = {}; }
   async function readProviderResponse(response: Response) {
     diagnostics.http_status = response.status;
@@ -53,6 +54,9 @@ export async function GET(req: Request) {
         : /authorization.?code|matching code/i.test(message) ? "authorization_code"
         : /permission|scope/i.test(message) ? "permissions"
         : /unsupported.*request/i.test(message) ? "unsupported_request" : "unclassified";
+      if (diagnostics.provider_reason === "unsupported_request" && typeof message === "string") {
+        diagnostics.unsupported_object = /["']access_token["']/.test(message) ? "token_endpoint" : "other";
+      }
     }
     return json;
   }
@@ -66,6 +70,9 @@ export async function GET(req: Request) {
     const shortJson = await readProviderResponse(shortRes);
     if (!shortRes.ok || !shortJson.access_token) throw new Error("short_token");
     enter("long_token");
+    diagnostics.token_family = typeof shortJson.access_token === "string" && shortJson.access_token.startsWith("IG")
+      ? "instagram" : typeof shortJson.access_token === "string" && shortJson.access_token.startsWith("EAA") ? "facebook" : "other";
+    diagnostics.secret_format_valid = /^[a-f0-9]{32}$/i.test(appSecret);
     const longUrl = new URL("https://graph.instagram.com/access_token");
     longUrl.search = new URLSearchParams({ grant_type: "ig_exchange_token", client_secret: appSecret, access_token: shortJson.access_token }).toString();
     const longRes = await fetch(longUrl, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
