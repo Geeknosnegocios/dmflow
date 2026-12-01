@@ -78,6 +78,7 @@ test('callback identifies each failed boundary with allowlisted diagnostics and 
     assert.equal(location.searchParams.get('ig_ref'), diagnostic.reference);
     if (options.failFetch && !options.networkError) assert.equal(diagnostic.http_status, options.invalidJson ? 502 : 400);
     if (options.failFetch && !options.networkError && !options.invalidJson) assert.equal(diagnostic.provider_code, 190);
+    if (options.failFetch === 2) assert.equal(diagnostic.token_family, 'other');
     const output = JSON.stringify(f.state.logs) + result.headers.get('location');
     for (const secret of ['fixture-secret', 'fixture-short-token', 'fixture-long-token', 'code=fixture', 'wrong-account']) assert.equal(output.includes(secret), false);
     assert.equal(f.jar.has('dmflow_selected_account'), false);
