@@ -1,5 +1,5 @@
 import { reserveFollowGate, processFollowGateMessage } from "./follow-gate";
-import { isOwnInstagramComment, permitsTestComment, publicReplyFor } from "@/lib/comment-rules";
+import { isOwnInstagramComment, permitsTestComment } from "@/lib/comment-rules";
 import { pickRule } from "@/lib/match";
 import { replyToComment, sendPrivateReply, sendDirectMessage } from "@/lib/meta";
 import { buildTrackedButtons, resolveBaseUrl, TrackedButton } from "@/lib/tracking";
@@ -175,7 +175,7 @@ export async function handleComment(
       if(completed.error||completed.data!==true)throw new Error('follow_gate_recipient_binding_failed');
     }
 
-    const publicReply = publicReplyFor(rule, commentId);
+    const publicReply = rule.public_reply?.trim() || null;
     if (publicReply && dmSent) {
       const r = await replyToComment({
         context: { accountId: account.id, ruleId: rule.id, eventId, sourceId: commentId },

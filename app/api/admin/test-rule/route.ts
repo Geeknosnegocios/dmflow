@@ -8,8 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Sends a test DM using the rule's configured message + buttons
- * to the account owner (self-DM). Useful to validate without creating a public trigger.
+ * Returns a safe message preview; real tests must use an explicit inbound trigger.
  */
 export async function POST(req: NextRequest) {
   const session = await supabaseServer();
@@ -49,8 +48,7 @@ export async function POST(req: NextRequest) {
 
   const buttons = rule.dm_buttons?.length ? rule.dm_buttons :
     rule.dm_button_url && rule.dm_button_text ? [{ url: rule.dm_button_url, title: rule.dm_button_text }] : [];
-  const publicReplies = rule.public_reply_variants?.length
-    ? rule.public_reply_variants : rule.public_reply ? [rule.public_reply] : [];
+  const publicReplies = rule.public_reply ? [rule.public_reply] : [];
   if (form.get("preview_only") === "true") {
     return NextResponse.json({ ok: true, message_preview: message, buttons, public_replies: publicReplies },
       { headers: { "Cache-Control": "no-store" } });

@@ -32,10 +32,10 @@ export async function drainAutomationJobs(sb: any) {
             state='pending';reason='explicit_rate_refusal';
             delay=Math.max(5,Math.ceil((Date.parse(retry.started_at)+(retry.attempts===1?60:retry.attempts===2?300:1200)*1000-Date.now())/1000));
           } else if (event.data?.rule_id) {
-            const rule=await sb.from('rules').select('active,public_reply,public_reply_variants').eq('id',event.data.rule_id).eq('account_id',job.account_id).maybeSingle();
+            const rule=await sb.from('rules').select('active,public_reply').eq('id',event.data.rule_id).eq('account_id',job.account_id).maybeSingle();
             if(rule.error)throw new Error('rule_lookup');
             if(!rule.data?.active){state='suppressed';reason='rule_disabled';}
-            else if (event.data.dm_state==='not_started' || (job.kind==='comment' && event.data.dm_sent && event.data.public_reply_state==='not_started' && (rule.data.public_reply || rule.data.public_reply_variants?.length))) {
+            else if (event.data.dm_state==='not_started' || (job.kind==='comment' && event.data.dm_sent && event.data.public_reply_state==='not_started' && rule.data.public_reply)) {
               state='pending';reason='send_budget';
             }
           }
