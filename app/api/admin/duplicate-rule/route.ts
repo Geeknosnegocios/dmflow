@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase";
+import { selectedAccountClient } from "@/lib/owner-client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
   const ruleId = String(form.get("rule_id") ?? "");
   if (!ruleId) return NextResponse.json({ error: "rule_id required" }, { status: 400 });
 
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const { data: original } = await sb
     .from("rules")
     .select("*")

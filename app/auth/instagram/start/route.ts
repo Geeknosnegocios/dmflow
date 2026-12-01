@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getProfile } from "@/lib/auth";
 import crypto from "crypto";
 import { cookies } from "next/headers";
+import { instagramRedirectUri } from "@/lib/instagram-connection";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,8 +41,11 @@ export async function GET(req: Request) {
     maxAge: 600,
     path: "/",
   });
+  store.set("ig_oauth_username", "andrey.geek", {
+    httpOnly: true, secure: true, sameSite: "lax", maxAge: 600, path: "/",
+  });
 
-  const redirectUri = `${new URL(req.url).origin}/auth/instagram/callback`;
+  const redirectUri = instagramRedirectUri(req.url);
   const scopes = [
     "instagram_business_basic",
     "instagram_business_manage_comments",

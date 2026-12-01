@@ -1,4 +1,4 @@
-import { supabaseAdmin } from "@/lib/supabase";
+import { selectedAccountClient } from "@/lib/owner-client";
 import { revalidatePath } from "next/cache";
 import { Card, CardHeader, EmptyState, StatusPill } from "@/components/viz";
 import type { Account } from "@/types/db";
@@ -16,12 +16,12 @@ type Story = {
 };
 
 async function fetchStories(accountId: string): Promise<Story[]> {
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const { data: account } = await sb
     .from("accounts")
     .select("ig_access_token")
     .eq("id", accountId)
-    .maybeSingle<Account>();
+    .maybeSingle();
   if (!account) return [];
 
   const url =
@@ -37,7 +37,7 @@ async function fetchStories(accountId: string): Promise<Story[]> {
 
 async function createStoryRule(formData: FormData) {
   "use server";
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
 
   const accountId = String(formData.get("account_id"));
   const storyId = String(formData.get("story_id"));
@@ -71,7 +71,7 @@ async function createStoryRule(formData: FormData) {
 }
 
 export default async function StoriesPage() {
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const { data: accounts } = await sb
     .from("accounts")
     .select("id, name, ig_username")

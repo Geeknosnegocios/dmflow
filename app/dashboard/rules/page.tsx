@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { supabaseAdmin } from "@/lib/supabase";
+import { selectedAccountClient } from "@/lib/owner-client";
 import type { Account, Rule } from "@/types/db";
 import { revalidatePath } from "next/cache";
 import { Card, CardHeader, StatusPill, EmptyState } from "@/components/viz";
@@ -39,7 +39,7 @@ const LUCIDE_MAP: Record<string, any> = {
 
 async function createRule(formData: FormData) {
   "use server";
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const accountId = String(formData.get("account_id") ?? "");
   const name = String(formData.get("name") ?? "").trim();
   const triggerType = String(formData.get("trigger_type") ?? "comment") as any;
@@ -94,7 +94,7 @@ async function createRule(formData: FormData) {
 
 async function toggleRule(formData: FormData) {
   "use server";
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const id = String(formData.get("id"));
   const active = formData.get("active") === "true";
   await sb.from("rules").update({ active: !active }).eq("id", id);
@@ -107,7 +107,7 @@ async function toggleRule(formData: FormData) {
 
 async function deleteRule(formData: FormData) {
   "use server";
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const id = String(formData.get("id"));
   const { error } = await sb.from("rules").delete().eq("id", id);
   if (error) {
@@ -120,7 +120,7 @@ async function deleteRule(formData: FormData) {
 
 async function updateRule(formData: FormData) {
   "use server";
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const id = String(formData.get("id") ?? "");
   const name = String(formData.get("name") ?? "").trim();
   const triggerType = String(formData.get("trigger_type") ?? "comment") as any;
@@ -170,7 +170,7 @@ async function updateRule(formData: FormData) {
 
 async function bulkAction(formData: FormData) {
   "use server";
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const ids = formData.getAll("bulk_id").map(String);
   const action = String(formData.get("bulk_action") ?? "");
   if (ids.length === 0 || !action) return;
@@ -199,7 +199,7 @@ export default async function RulesPage({
     ? RULE_TEMPLATES.find((t) => t.id === templateId) ?? null
     : null;
 
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const { data: accounts } = await sb
     .from("accounts")
     .select("id, name, ig_username")

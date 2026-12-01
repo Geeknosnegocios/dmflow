@@ -1,3 +1,4 @@
+import { validFollowGate } from "@/lib/follow-gate-config";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyApiKey } from "@/lib/api-keys";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest) {
   const { data: accounts } = await sb
     .from("accounts")
     .select("id")
-    .eq("owner_user_id", v.user_id!);
+    .eq("owner_user_id", v.user_id!).neq("ig_username", "andreyogeek");
   const accountIds = (accounts ?? []).map((a: any) => a.id);
 
   if (accountIds.length === 0) {
@@ -27,7 +28,7 @@ export async function GET(req: NextRequest) {
   const { data } = await sb
     .from("rules")
     .select(
-      "id, name, trigger_type, keyword, match_mode, post_id, story_id, active, triggered_count, dm_message, dm_buttons, priority, platform, created_at"
+      "id, name, trigger_type, keyword, match_mode, post_id, story_id, active, triggered_count, dm_message, dm_buttons, follow_gate, follow_prompt, continuation_keyword, priority, platform, created_at"
     )
     .in("account_id", accountIds)
     .order("priority", { ascending: false });
@@ -47,28 +48,38 @@ export async function POST(req: NextRequest) {
   const { data: accounts } = await sb
     .from("accounts")
     .select("id")
-    .eq("owner_user_id", v.user_id!);
+    .eq("owner_user_id", v.user_id!).neq("ig_username", "andreyogeek");
   const accountIds = (accounts ?? []).map((a: any) => a.id);
   if (accountIds.length === 0) {
     return NextResponse.json({ error: "no account found" }, { status: 400 });
   }
-  const accountId = accountIds[0];
 
   const body = await req.json();
   const {
+    account_id: accountId,
     name,
     trigger_type = "comment",
     keyword,
     match_mode = "contains",
     post_id = null,
     story_id = null,
-    active = true,
+    active = false,
     dm_message,
     dm_buttons = [],
+    follow_gate = false,
+    follow_prompt = null,
+    continuation_keyword = "PRONTO",
     priority = 50,
     platform = "instagram",
   } = body;
 
+  if (typeof accountId !== "string" || !accountIds.includes(accountId)) {
+    return NextResponse.json({ error: "owned account_id required" }, { status: 400 });
+  }
+
+  if(!validFollowGate({follow_gate,post_id,trigger_type,follow_prompt,continuation_keyword})) {
+    return NextResponse.json({error:"follow gate requires a post, opening prompt and uppercase continuation keyword"},{status:400});
+  }
   if (!keyword || !dm_message) {
     return NextResponse.json({ error: "keyword e dm_message obrigatorios" }, { status: 400 });
   }
@@ -86,6 +97,7 @@ export async function POST(req: NextRequest) {
       active,
       dm_message,
       dm_buttons,
+      follow_gate,follow_prompt,continuation_keyword,
       priority,
       platform,
     })

@@ -1,4 +1,4 @@
-import { supabaseAdmin } from "@/lib/supabase";
+import { selectedAccountClient } from "@/lib/owner-client";
 import { Card, CardHeader, EmptyState, StatusPill } from "@/components/viz";
 import { fmtCompact, fmtPct } from "@/lib/format";
 import type { Account } from "@/types/db";
@@ -41,7 +41,7 @@ async function fetchMediaMap(account: Account): Promise<Map<string, Media>> {
 }
 
 async function load() {
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const since = new Date(Date.now() - 30 * 86400000).toISOString();
 
   const [accountRes, eventsRes, linksRes] = await Promise.all([
@@ -50,7 +50,7 @@ async function load() {
       .select("*")
       .eq("active", true)
       .limit(1)
-      .maybeSingle<Account>(),
+      .maybeSingle(),
     sb
       .from("events")
       .select("ig_media_id, dm_sent, ig_user_id")

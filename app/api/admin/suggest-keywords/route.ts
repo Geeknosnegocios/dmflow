@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase";
+import { selectedAccountClient } from "@/lib/owner-client";
 import { llmJson } from "@/lib/llm";
 import type { Account } from "@/types/db";
 
@@ -30,14 +30,14 @@ Responda JSON:
 }`;
 
 export async function GET(_req: NextRequest) {
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
 
   const { data: account } = await sb
     .from("accounts")
     .select("*")
     .eq("active", true)
     .limit(1)
-    .maybeSingle<Account>();
+    .maybeSingle();
   if (!account) {
     return NextResponse.json({ error: "no account" }, { status: 404 });
   }

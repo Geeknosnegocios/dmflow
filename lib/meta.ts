@@ -1,22 +1,24 @@
+import { supabaseAdmin } from "./supabase";
+import { runClaimedAction, type AutomationContext, type ActionResult } from "./automation-safety";
 const IG_GRAPH = "https://graph.instagram.com/v25.0";
 
-type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string };
+type ApiResult<T> = ActionResult<T>;
 
 async function call<T>(
   url: string,
   init: RequestInit
 ): Promise<ApiResult<T>> {
   try {
-    const res = await fetch(url, init);
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(8_000) });
     const json = (await res.json().catch(() => ({}))) as any;
     if (!res.ok) {
-      const msg =
-        json?.error?.message || json?.error?.error_user_msg || res.statusText;
-      return { ok: false, error: `HTTP ${res.status}: ${msg}` };
+      const code = Number.isInteger(json?.error?.code) ? json.error.code : undefined;
+      return { ok: false, error: `Instagram API HTTP ${res.status}${code === undefined ? "" : `, code ${code}`}`,
+        code, outcome: res.status < 500 && code !== undefined ? 'rejected' : 'uncertain' };
     }
     return { ok: true, data: json as T };
-  } catch (e) {
-    return { ok: false, error: (e as Error).message };
+  } catch {
+    return { ok: false, error: 'Instagram API result unknown', outcome: 'uncertain' };
   }
 }
 
@@ -31,11 +33,16 @@ export async function replyToComment(params: {
   commentId: string;
   message: string;
   accessToken: string;
+  context: AutomationContext;
 }): Promise<ApiResult<{ id: string }>> {
-  return call(`${IG_GRAPH}/${params.commentId}/replies`, {
+  return runClaimedAction(supabaseAdmin(), params.context, "public_reply", params.commentId, async () => {
+    const result = await call<any>(`${IG_GRAPH}/${params.commentId}/replies`, {
     method: "POST",
     headers: authHeaders(params.accessToken),
     body: JSON.stringify({ message: params.message }),
+  });
+    if (result.ok && !result.data?.id) return { ok: false, error: 'Instagram API omitted receipt', outcome: 'uncertain' };
+    return result;
   });
 }
 
@@ -72,6 +79,7 @@ export async function sendPrivateReply(params: {
   buttonText?: string | null;
   buttons?: ButtonSpec[] | null;
   accessToken: string;
+  context: AutomationContext;
 }): Promise<ApiResult<{ recipient_id: string; message_id: string }>> {
   const btns =
     params.buttons && params.buttons.length > 0
@@ -85,10 +93,14 @@ export async function sendPrivateReply(params: {
     message: buildMessagePayload(params.message, btns),
   };
 
-  return call(`${IG_GRAPH}/me/messages`, {
+  return runClaimedAction(supabaseAdmin(), params.context, "private_reply", params.commentId, async () => {
+    const result = await call<any>(`${IG_GRAPH}/me/messages`, {
     method: "POST",
     headers: authHeaders(params.accessToken),
     body: JSON.stringify(body),
+  });
+    if (result.ok && !result.data?.message_id) return { ok: false, error: 'Instagram API omitted receipt', outcome: 'uncertain' };
+    return result;
   });
 }
 
@@ -99,6 +111,7 @@ export async function sendDirectMessage(params: {
   buttonText?: string | null;
   buttons?: ButtonSpec[] | null;
   accessToken: string;
+  context: AutomationContext;
 }): Promise<ApiResult<{ recipient_id: string; message_id: string }>> {
   const btns =
     params.buttons && params.buttons.length > 0
@@ -112,10 +125,14 @@ export async function sendDirectMessage(params: {
     message: buildMessagePayload(params.message, btns),
   };
 
-  return call(`${IG_GRAPH}/me/messages`, {
+  return runClaimedAction(supabaseAdmin(), params.context, params.context?.followupId ? "followup" : "direct_message", params.recipientId, async () => {
+    const result = await call<any>(`${IG_GRAPH}/me/messages`, {
     method: "POST",
     headers: authHeaders(params.accessToken),
     body: JSON.stringify(body),
+  });
+    if (result.ok && !result.data?.message_id) return { ok: false, error: 'Instagram API omitted receipt', outcome: 'uncertain' };
+    return result;
   });
 }
 

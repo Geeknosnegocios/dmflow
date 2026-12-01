@@ -7,11 +7,7 @@ export const dynamic = "force-dynamic";
 
 function authOk(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
-  const isVercelCron = req.headers.get("user-agent")?.includes("vercel-cron") ?? false;
-  if (isVercelCron) return true;
-  if (!secret || secret.length === 0) return true; // allow if unset
-  const header = req.headers.get("authorization");
-  return header === `Bearer ${secret}`;
+  return Boolean(secret && secret.trim() && req.headers.get("authorization") === `Bearer ${secret}`);
 }
 
 export async function GET(req: NextRequest) {

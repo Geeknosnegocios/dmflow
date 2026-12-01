@@ -91,7 +91,9 @@ jobs:
       - name: Apply ordered migrations to disposable database
         run: supabase --workdir "$SUPABASE_TEST_PROJECT" migration up --local
       - name: Check migration contract
-        run: node --test
+        run: |
+          npm ci --ignore-scripts
+          node --experimental-strip-types --test tests/*.test.mjs
       - name: Run database contract tests
         run: supabase --workdir "$SUPABASE_TEST_PROJECT" test db --local
       - name: Stop disposable Supabase stack
