@@ -52,22 +52,26 @@ export async function POST(req: NextRequest) {
   if (accountIds.length === 0) {
     return NextResponse.json({ error: "no account found" }, { status: 400 });
   }
-  const accountId = accountIds[0];
 
   const body = await req.json();
   const {
+    account_id: accountId,
     name,
     trigger_type = "comment",
     keyword,
     match_mode = "contains",
     post_id = null,
     story_id = null,
-    active = true,
+    active = false,
     dm_message,
     dm_buttons = [],
     priority = 50,
     platform = "instagram",
   } = body;
+
+  if (typeof accountId !== "string" || !accountIds.includes(accountId)) {
+    return NextResponse.json({ error: "owned account_id required" }, { status: 400 });
+  }
 
   if (!keyword || !dm_message) {
     return NextResponse.json({ error: "keyword e dm_message obrigatorios" }, { status: 400 });

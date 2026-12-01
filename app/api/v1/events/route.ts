@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
   let q = sb
     .from("events")
     .select(
-      "id, created_at, rule_id, ig_comment_id, ig_user_id, ig_username, comment_text, matched_keyword, dm_sent, public_reply_sent"
+      "id, created_at, rule_id, ig_comment_id, ig_user_id, ig_username, comment_text, matched_keyword, dm_sent, dm_state, dm_message_id, dm_error_code, public_reply_sent, public_reply_state"
     )
     .in("account_id", accountIds)
     .order("created_at", { ascending: false })

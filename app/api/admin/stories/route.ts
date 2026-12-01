@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase";
+import { selectedAccountClient } from "@/lib/owner-client";
 import type { Account } from "@/types/db";
 
 export const runtime = "nodejs";
@@ -9,12 +9,12 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const accountId = searchParams.get("account_id");
 
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
 
   let query = sb.from("accounts").select("*").eq("active", true).limit(1);
   if (accountId) query = query.eq("id", accountId) as any;
 
-  const { data: account } = await query.maybeSingle<Account>();
+  const { data: account } = await query.maybeSingle();
   if (!account) {
     return NextResponse.json({ error: "account not found" }, { status: 404 });
   }

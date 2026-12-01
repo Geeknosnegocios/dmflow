@@ -166,14 +166,11 @@ export async function POST(req: NextRequest) {
         continue;
       }
       const result = await sendPrivateReply({
+        context: { accountId: account.id, ruleId: rule.id, eventId: claim.data.id, sourceId: id },
         commentId: id, message: interpolate(rule.dm_message, { username: comment.from?.username ?? null }),
         buttons: rule.dm_buttons, buttonUrl: rule.dm_button_url, buttonText: rule.dm_button_text,
         accessToken: account.ig_access_token,
       });
-      const saved = await db.from("events").update({
-        dm_sent: result.ok, dm_error: result.ok ? null : "retroactive_needs_review",
-      }).eq("id", claim.data.id);
-      if (saved.error) throw saved.error;
       results.push({ id, status: result.ok ? "sent" : "needs_review" });
       await new Promise((resolve) => setTimeout(resolve, 2_000));
     }

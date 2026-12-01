@@ -11,10 +11,7 @@ export const dynamic = "force-dynamic";
 
 function authOk(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
-  const isVercelCron = req.headers.get("user-agent")?.includes("vercel-cron") ?? false;
-  if (isVercelCron) return true;
-  if (!secret) return true;
-  return req.headers.get("authorization") === `Bearer ${secret}`;
+  return Boolean(secret && secret.trim() && req.headers.get("authorization") === `Bearer ${secret}`);
 }
 
 export async function GET(req: NextRequest) {
@@ -33,7 +30,7 @@ export async function GET(req: NextRequest) {
     const { data: page, error } = await sb.from("followups")
       .select("*, account:accounts!inner(id,active,ig_username), rule:rules!inner(id,active,account_id)")
       .eq("account.active", true).neq("account.ig_username", "andreyogeek").eq("rule.active", true)
-      .is("sent_at", null).is("skipped_reason", null).lte("scheduled_for", now)
+      .eq("automation_version", 1).eq("send_state", "not_started").is("sent_at", null).is("skipped_reason", null).lte("scheduled_for", now)
       .order("scheduled_for", { ascending: true }).order("id", { ascending: true })
       .range(offset, offset + 49);
     if (error) return NextResponse.json({ error: "followup lookup failed" }, { status: 503 });
@@ -116,19 +113,15 @@ export async function GET(req: NextRequest) {
         : [];
 
     const dm = await sendDirectMessage({
+      context: { accountId: account.id, ruleId: rule.id, eventId: followup.event_id, sourceId: followup.id, followupId: followup.id },
       recipientId: followup.ig_user_id,
       message: personalized,
       buttons: tracked.length > 0 ? tracked : null,
       accessToken: account.ig_access_token,
     });
 
-    await sb
-      .from("followups")
-      .update({
-        sent_at: new Date().toISOString(),
-        skipped_reason: dm.ok ? null : `send_failed: ${dm.error}`,
-      })
-      .eq("id", followup.id);
+    // Outcome is recorded atomically by finish_automation_action. Never mark a
+    // failed/uncertain request as sent, and never replay a consumed action.
 
     results.push({
       id: followup.id,

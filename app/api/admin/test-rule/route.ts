@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { supabaseServer } from "@/lib/supabase-server";
-import { sendDirectMessage } from "@/lib/meta";
-import { buildTrackedButtons, resolveBaseUrl } from "@/lib/tracking";
 import { interpolate } from "@/lib/placeholders";
 import type { Account, Rule } from "@/types/db";
 
@@ -24,7 +22,6 @@ export async function POST(req: NextRequest) {
   }
 
   const sb = supabaseAdmin();
-  const baseUrl = resolveBaseUrl(req);
 
   const { data: rule } = await sb
     .from("rules")
@@ -59,50 +56,5 @@ export async function POST(req: NextRequest) {
       { headers: { "Cache-Control": "no-store" } });
   }
 
-  if (!account.active || account.ig_username?.toLowerCase() === "andreyogeek") {
-    return NextResponse.json({ error: "Automações desligadas. Teste de DM exige aprovação separada." }, { status: 409 });
-  }
-
-  // Fetch own IG user id (for Instagram Login, /me returns IG user id to self-message)
-  let recipientId: string | null = null;
-  try {
-    const r = await fetch(`https://graph.instagram.com/v25.0/me?fields=id`, {
-      headers: { Authorization: `Bearer ${account.ig_access_token}` },
-    });
-    if (r.ok) recipientId = (await r.json())?.id ?? null;
-  } catch {}
-
-  if (!recipientId) {
-    return NextResponse.json(
-      { error: "could not resolve self IG user id" },
-      { status: 500 }
-    );
-  }
-
-  const tracked =
-    buttons.length > 0
-      ? await buildTrackedButtons({
-          buttons,
-          accountId: account.id,
-          ruleId: rule.id,
-          eventId: null,
-          igUserId: recipientId,
-          baseUrl,
-        })
-      : [];
-
-  const dm = await sendDirectMessage({
-    recipientId,
-    message,
-    buttons: tracked.length > 0 ? tracked : null,
-    accessToken: account.ig_access_token,
-  });
-
-  return NextResponse.json({
-    ok: dm.ok,
-    error: dm.ok ? null : dm.error,
-    recipient_id: recipientId,
-    message_preview: message,
-    public_replies: publicReplies,
-  });
+  return NextResponse.json({ error: "Use um teste controlado por comentário ou mensagem recebida; self-DM não comprova consentimento." }, { status: 409 });
 }

@@ -1,4 +1,4 @@
-import { supabaseAdmin } from "@/lib/supabase";
+import { selectedAccountClient } from "@/lib/owner-client";
 import { Card, CardHeader, EmptyState, StatusPill } from "@/components/viz";
 import { LineChart } from "@/components/chart";
 import { CohortTable } from "@/components/cohort-table";
@@ -47,7 +47,7 @@ function buildLabels(days: number): string[] {
 }
 
 async function load(period: PeriodKey) {
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const { days } = PERIODS[period];
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const prevStart = new Date(Date.now() - 2 * days * 86400000).toISOString();
