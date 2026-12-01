@@ -8,7 +8,11 @@ import * as connection from '../lib/instagram-connection.ts';
 
 const require = createRequire(import.meta.url);
 function loadRoute(path, stubs, fetchImpl = async () => { throw new Error('Unexpected network request'); }, extra = '', logger = console) {
-  const source = fs.readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  let source = fs.readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  if(path==='app/api/cron/run-followups/route.ts') {
+    const helper=loadRoute('lib/followup-worker.ts',stubs,fetchImpl,'',logger);
+    stubs={...stubs,'@/lib/followup-worker':helper};
+  }
   const compiled = ts.transpileModule(source + extra, { compilerOptions: { esModuleInterop: true, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };
   vm.runInNewContext(compiled, {
@@ -213,7 +217,7 @@ for (const mismatch of [false, true]) test(`fifty ${mismatch ? 'cross-account' :
         neq(field, value) { if (field === 'account.ig_username') filtered = filtered.filter(r => r.account.ig_username !== value); return this; },
         limit: async count => ({ data: table === 'followups' ? filtered.slice(0, count) : [] }),
         range: async (start, end) => ({ data: table === 'followups' ? filtered.slice(start, end + 1) : [] }),
-        maybeSingle: async () => ({ data: table === 'accounts'
+        maybeSingle: async () => ({ data: table === 'dm_senders' ? {last_inbound_at:new Date(Date.now()-1000).toISOString()} : table === 'accounts'
           ? { id: key, active: key === 'on', ig_username: 'fixture' }
           : { id: key, active: true, account_id: key === 'r-on' ? 'on' : 'off', followup_message: 'fixture' } }),
         update() { return this; },

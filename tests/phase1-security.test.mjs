@@ -22,7 +22,7 @@ test('every scheduled sending/notification job fails closed for missing secret a
 });
 
 test('message handlers stop after a failed or duplicate event insert', () => {
-  const source = fs.readFileSync(new URL('../app/api/webhook/instagram/route.ts', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../lib/instagram-handlers.ts', import.meta.url), 'utf8');
   const handler = source.slice(source.indexOf('async function handleMessage'));
   assert.match(handler, /if\s*\(!eventRow\?\.id\)\s*return/);
 });

@@ -14,6 +14,10 @@
     {
       "path": "/api/cron/run-followups",
       "schedule": "0 10 * * *"
+    },
+    {
+      "path": "/api/cron/automation-worker",
+      "schedule": "* * * * *"
     }
   ]
 }
