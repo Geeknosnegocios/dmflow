@@ -5,23 +5,26 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import crypto from 'node:crypto';
 import { verifyMetaSignature } from '../lib/signature.ts';
+import { pickRule } from '../lib/match.ts';
 
 // Execute the actual route with isolated storage and fail on any outbound work.
-function fixture({ active = false, lookupError = false, found = true, signatureValid = true, receiveOnly = false } = {}) {
+function fixture({ active = false, lookupError = false, found = true, signatureValid = true, receiveOnly = false, emptyRules = false } = {}) {
   const state = { signatureChecks: 0, updates: 0, queries: [], updateValues: [] };
   const account = { id: receiveOnly ? '40e19ad6-aee2-4197-ae0d-73a5570f9ccf' : 'fixture-account', active, app_secret: 'fixture-secret',
     ig_username: 'andrey.geek', ig_business_id: '17841466323195661', app_id: '2244869129392110' };
   const forbidden = () => { throw new Error('Unexpected outbound work'); };
   const db = { from(table) {
-    assert.ok(['accounts', 'raw_webhooks'].includes(table), `Unexpected processing: ${table}`);
+    assert.ok((emptyRules ? ['accounts','raw_webhooks','rules','events','dm_senders'] : ['accounts', 'raw_webhooks']).includes(table), `Unexpected processing: ${table}`);
     const filters = [];
     state.queries.push({ table, filters });
     return {
       select() { return this; }, eq(key, value) { filters.push([key, value]); return this; }, or() { return this; },
-      is() { return this; }, limit() { return this; },
+      is() { return this; }, limit() { return this; }, order() { return this; },
+      then(resolve) { resolve({ data: [], error: null }); },
       insert() { return { select() { return this; }, single: async () => ({ data: { id: 'this-receipt' }, error: null }), then: resolve => resolve({ error: null }) }; },
       update(value) { state.updates++; state.updateValues.push(value); return this; },
       async maybeSingle() {
+        if (emptyRules && table !== 'accounts') return { data: null, error: null };
         if (lookupError) return { data: null, error: { message: 'fixture database failure' } };
         // GET honors every filter; POST deliberately returns the account even if
         // its active filter is lost/ignored, to verify the in-memory safety gate.
@@ -44,7 +47,7 @@ function fixture({ active = false, lookupError = false, found = true, signatureV
     '@/lib/signature': { verifyMetaSignature: (body, signature, secret) => { state.signatureChecks++; return receiveOnly ? verifyMetaSignature(body, signature, secret) : signatureValid; } },
     '@/lib/instagram-webhook-rollout': rolloutModule.exports,
     '@/lib/comment-rules': { isOwnInstagramComment: () => false, permitsTestComment: forbidden, publicReplyFor: forbidden },
-    '@/lib/match': { pickRule: forbidden },
+    '@/lib/match': { pickRule: emptyRules ? pickRule : forbidden },
     '@/lib/meta': { replyToComment: forbidden, sendPrivateReply: forbidden, sendDirectMessage: forbidden },
     '@/lib/tracking': { resolveBaseUrl: () => 'https://fixture.test', buildTrackedButtons: forbidden },
     '@/lib/placeholders': { interpolate: forbidden },
@@ -74,6 +77,20 @@ test('webhook verification accepts the correct token for an inactive account wit
   assert.equal(f.state.queries.length, 1);
   assert.equal(f.state.signatureChecks, 0);
   assert.equal(f.state.updates, 0);
+});
+
+test('active account with zero rules cannot send for comment, first DM or story reply', async () => {
+  for (const entry of [
+    {id:'fixture-ig',changes:[{field:'comments',value:{id:'comment',text:'KEYWORD'}}]},
+    {id:'fixture-ig',messaging:[{sender:{id:'person'},recipient:{id:'fixture-ig'},message:{mid:'message',text:'hello'}}]},
+    {id:'fixture-ig',messaging:[{sender:{id:'person'},recipient:{id:'fixture-ig'},message:{mid:'story-message',text:'hello',reply_to:{story:{id:'story'}}}}]},
+  ]) {
+    const f=fixture({active:true,emptyRules:true});
+    const response=await f.route.POST(new Request('https://fixture.test/',{method:'POST',body:JSON.stringify({entry:[entry]})}));
+    assert.equal(response.status,200);
+    assert.equal(f.state.signatureChecks,1);
+    assert.ok(f.state.queries.some(q=>q.table==='rules'));
+  }
 });
 
 test('webhook verification remains fail-closed for missing parameters, wrong tokens and database failures', async () => {
