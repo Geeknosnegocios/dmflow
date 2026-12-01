@@ -3,6 +3,8 @@ import test from 'node:test';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import crypto from 'node:crypto';
+import { verifyMetaSignature } from '../lib/signature.ts';
 
 const account = { id: '40e19ad6-aee2-4197-ae0d-73a5570f9ccf', active: false,
   owner_user_id: 'owner', ig_username: 'andrey.geek', ig_business_id: '17841466323195661',
@@ -36,10 +38,12 @@ function fixture(options = {}) {
     '@/lib/auth': { getProfile: async () => options.unauthenticated ? null : { id: 'owner' } },
     '@/lib/selected-account': { requireOwnedAccount: async () => { if (options.foreign) throw new Error('foreign'); return { ...account, ...options.account }; } },
     '@/lib/meta': {}, '@/lib/instagram-webhook-rollout': rollout,
+    '@/lib/signature': { verifyMetaSignature },
     '@/lib/supabase': { supabaseAdmin: () => ({ from(table) {
       assert.equal(table, 'raw_webhooks');
       return { select(fields) { queries.push(['select', fields]); return this; },
         eq(key, value) { queries.push([key, value]); return this; }, order() { return this; },
+        maybeSingle: async () => ({ data: options.sample ?? null, error: null }),
         limit: async count => { assert.equal(count, 5); return { data: [{ id: 'receipt', signature_valid: true }], error: null }; },
       };
     } }) },
@@ -123,4 +127,32 @@ test('readback accepts a sole provider subscription with an opaque ID instead of
   const body = await response.json();
   assert.equal(body.readback_confirmed, true);
   assert.deepEqual(body.observed_fields, ['comments', 'messages']);
+});
+
+test('signed synthetic sample is verified read-only without mapping fictitious ID to the real account', async () => {
+  const raw_body = JSON.stringify({ object: 'instagram', entry: [{ id: '0', changes: [{ field: 'comments', value: {} }] }] });
+  for (const secret of ['fixture-secret', 'wrong']) {
+    const sample = { id: '76edfaae-5525-433e-a3a8-ec59998a9a7a', ig_object_id: '0', field: 'comments', matched_account_id: null,
+      raw_body, signature_header: 'sha256=' + crypto.createHmac('sha256', secret).update(raw_body).digest('hex') };
+    const f=fixture({sample});
+    const response=await f.route.GET(new Request(`https://dmflow.vercel.app/api/admin/subscribe?account_id=${account.id}&diagnostics=1&sample_receipt_id=${sample.id}`));
+    const body=await response.json();
+    assert.equal(response.status,200);
+    assert.equal(body.synthetic_sample.signature_valid,secret==='fixture-secret');
+    assert.equal(body.synthetic_sample.target_account_match,false);
+    const output=JSON.stringify(body);
+    for (const sensitive of [raw_body,sample.signature_header,'fixture-secret']) assert.equal(output.includes(sensitive),false);
+    assert.equal(f.calls.length,0);
+  }
+});
+
+test('synthetic diagnostics refuse real-account receipts, existing associations and truncated bodies', async () => {
+  for (const change of [{ ig_object_id: account.ig_business_id }, { matched_account_id: account.id },
+    { field: 'messages' }, { raw_body: 'x'.repeat(8000) }]) {
+    const sample={id:'76edfaae-5525-433e-a3a8-ec59998a9a7a',ig_object_id:'0',field:'comments',matched_account_id:null,raw_body:'{}',...change};
+    const f=fixture({sample});
+    const response=await f.route.GET(new Request(`https://dmflow.vercel.app/api/admin/subscribe?account_id=${account.id}&diagnostics=1&sample_receipt_id=${sample.id}`));
+    assert.ok(response.status>=400);
+    assert.equal(f.calls.length,0);
+  }
 });
