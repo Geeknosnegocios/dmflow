@@ -1,3 +1,4 @@
+import { isOwnInstagramComment, permitsTestComment } from "@/lib/comment-rules";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { verifyMetaSignature } from "@/lib/signature";
@@ -172,7 +173,7 @@ async function handleComment(
   baseUrl: string
 ) {
   const commentId: string | undefined = value.id;
-  if (!commentId) return;
+  if (!commentId || isOwnInstagramComment(value.from, account)) return;
 
   const commentText: string = value.text ?? "";
   const mediaId: string | undefined = value.media?.id;
@@ -193,9 +194,9 @@ async function handleComment(
     .eq("trigger_type", "comment");
   const allRules = (allRulesRaw ?? []) as Rule[];
   const rules = allRules.filter(
-    (r) => !r.post_id ||
-      (mediaId && r.post_id === mediaId) ||
-      (originalMediaId && r.post_id === originalMediaId)
+    (r) => (r.platform ?? "instagram") === "instagram" &&
+      permitsTestComment(r, value.from, process.env.DMFLOW_TEST_COMMENTERS) &&
+      (!r.post_id || r.post_id === mediaId || r.post_id === originalMediaId)
   );
 
   const rule = pickRule(commentText, rules);
@@ -245,7 +246,8 @@ async function handleComment(
     .select("id")
     .single();
 
-  const eventId = eventRow?.id;
+  if (!eventRow?.id) return;
+  const eventId = eventRow.id;
 
   let publicReplySent = false;
   let publicReplyError: string | null = null;
@@ -253,16 +255,6 @@ async function handleComment(
   let dmError: string | null = null;
 
   if (rule) {
-    if (rule.public_reply && rule.public_reply.trim()) {
-      const r = await replyToComment({
-        commentId,
-        message: rule.public_reply,
-        accessToken: account.ig_access_token,
-      });
-      publicReplySent = r.ok;
-      if (!r.ok) publicReplyError = r.error;
-    }
-
     const picked = pickVariant(rule);
     const originalButtons =
       picked.buttons && picked.buttons.length > 0
@@ -286,6 +278,7 @@ async function handleComment(
     });
 
     const dm = await sendPrivateReply({
+      context: { accountId: account.id, ruleId: rule.id, eventId, sourceId: commentId },
       commentId,
       message: personalizedMsg,
       buttons: trackedButtons.length > 0 ? trackedButtons : null,
@@ -293,6 +286,18 @@ async function handleComment(
     });
     dmSent = dm.ok;
     if (!dm.ok) dmError = dm.error;
+
+    const publicReply = rule.public_reply?.trim() || null;
+    if (publicReply && dmSent) {
+      const r = await replyToComment({
+        context: { accountId: account.id, ruleId: rule.id, eventId, sourceId: commentId },
+        commentId,
+        message: publicReply,
+        accessToken: account.ig_access_token,
+      });
+      publicReplySent = r.ok;
+      if (!r.ok) publicReplyError = r.error;
+    }
 
     // Track variant hit
     if (picked.variant_index !== null && dmSent) {
@@ -308,28 +313,13 @@ async function handleComment(
       }
     }
 
-    if (dmSent || publicReplySent) {
-      await sb
-        .from("rules")
-        .update({ triggered_count: rule.triggered_count + 1 })
-        .eq("id", rule.id);
-    }
+
   }
 
-  if (eventId) {
-    await sb
-      .from("events")
-      .update({
-        public_reply_sent: publicReplySent,
-        public_reply_error: publicReplyError,
-        dm_sent: dmSent,
-        dm_error: dmError,
-      })
-      .eq("id", eventId);
-  }
+  // The action ledger owns outcome writes, including uncertain results.
 
   // Schedule follow-up if configured
-  if (rule && rule.followup_delay_hours && rule.followup_message && eventId && value.from?.id) {
+  if (dmSent && rule && rule.followup_delay_hours && rule.followup_message && eventId && value.from?.id) {
     const scheduled = new Date(
       Date.now() + rule.followup_delay_hours * 3600 * 1000
     ).toISOString();
@@ -339,6 +329,7 @@ async function handleComment(
       account_id: account.id,
       ig_user_id: value.from.id,
       scheduled_for: scheduled,
+      automation_version: 1,
     });
   }
 
@@ -406,27 +397,17 @@ async function handleMessage(
   const messageText: string = msg.message?.text ?? "";
   const storyMeta = detectStoryReply(msg.message);
 
-  // Upsert sender record — track if first-time DM
-  const { data: existingSender } = await sb
-    .from("dm_senders")
-    .select("ig_user_id, message_count")
-    .eq("account_id", account.id)
-    .eq("ig_user_id", senderId)
-    .maybeSingle();
-
-  const isFirstDm = !existingSender;
-
-  if (existingSender) {
-    await sb
-      .from("dm_senders")
-      .update({ message_count: existingSender.message_count + 1 })
-      .eq("account_id", account.id)
-      .eq("ig_user_id", senderId);
-  } else {
-    await sb
-      .from("dm_senders")
-      .insert({ account_id: account.id, ig_user_id: senderId });
-  }
+  // Only a real, signed inbound message can create/extend a conversation window.
+  // The RPC deduplicates MID and first-message detection in one transaction.
+  if (!messageMid || !Number.isFinite(msg.timestamp)) return;
+  const inboundAt = new Date(msg.timestamp);
+  if (!Number.isFinite(inboundAt.getTime()) || inboundAt.getTime() > Date.now()) return;
+  const { data: inbound, error: inboundError } = await sb.rpc('record_instagram_inbound', {
+    p_account_id: account.id, p_user_id: senderId, p_message_id: messageMid,
+    p_inbound_at: inboundAt.toISOString(),
+  });
+  if (inboundError || !inbound?.length) return;
+  const isFirstDm = inbound[0].is_first_dm === true;
 
   // Priority: story_reply > first_dm welcome
   let rule: Rule | null = null;
@@ -488,7 +469,7 @@ async function handleMessage(
     .insert({
       account_id: account.id,
       rule_id: welcome.id,
-      ig_comment_id: messageMid ?? `dm_${senderId}_${Date.now()}`,
+      ig_comment_id: messageMid,
       ig_media_id: storyMeta.storyId ?? null,
       ig_user_id: senderId,
       ig_username: null,
@@ -501,7 +482,8 @@ async function handleMessage(
     .select("id")
     .single();
 
-  const eventId = eventRow?.id;
+  if (!eventRow?.id) return;
+  const eventId = eventRow.id;
 
   const originalButtons = collectButtons(welcome);
   const trackedButtons =
@@ -531,6 +513,7 @@ async function handleMessage(
   });
 
   const dm = await sendDirectMessage({
+    context: { accountId: account.id, ruleId: welcome.id, eventId, sourceId: messageMid },
     recipientId: senderId,
     message: personalizedMsg,
     buttons: trackedButtons.length > 0 ? trackedButtons : null,
@@ -539,19 +522,8 @@ async function handleMessage(
   const dmSent = dm.ok;
   const dmError = dm.ok ? null : dm.error;
 
-  if (dmSent) {
-    await sb
-      .from("rules")
-      .update({ triggered_count: welcome.triggered_count + 1 })
-      .eq("id", welcome.id);
-  }
 
-  if (eventId) {
-    await sb
-      .from("events")
-      .update({ dm_sent: dmSent, dm_error: dmError })
-      .eq("id", eventId);
-  }
+
 
   maybeFireWebhook(account, "event.created", {
     event_id: eventId,

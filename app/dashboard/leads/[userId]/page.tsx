@@ -1,4 +1,4 @@
-import { supabaseAdmin } from "@/lib/supabase";
+import { selectedAccountClient } from "@/lib/owner-client";
 import { Card, CardHeader, EmptyState, StatusPill } from "@/components/viz";
 import { fmtRelative } from "@/lib/format";
 import {
@@ -38,7 +38,7 @@ type TimelineItem =
     };
 
 async function load(userId: string) {
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
 
   const [eventsRes, linksRes, clicksRes] = await Promise.all([
     sb

@@ -49,4 +49,6 @@ jobs:
       - name: Run Deno-native Edge Function tests
         run: deno test --frozen --config supabase/deno.json supabase/functions/_shared/publishing-state.deno.js
       - name: Run Node test suite
-        run: node --test
+        run: |
+          npm ci --ignore-scripts
+          node --experimental-strip-types --test tests/*.test.mjs

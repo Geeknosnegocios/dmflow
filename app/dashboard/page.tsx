@@ -1,4 +1,4 @@
-import { supabaseAdmin } from "@/lib/supabase";
+import { selectedAccountClient } from "@/lib/owner-client";
 import {
   Sparkline,
   StatusPill,
@@ -45,7 +45,7 @@ function last30Labels(): string[] {
 export const dynamic = "force-dynamic";
 
 async function load() {
-  const sb = supabaseAdmin();
+  const sb = await selectedAccountClient();
   const since30d = new Date(Date.now() - 30 * 86400000).toISOString();
   const since7d = new Date(Date.now() - 7 * 86400000).toISOString();
   const since14d = new Date(Date.now() - 14 * 86400000).toISOString();

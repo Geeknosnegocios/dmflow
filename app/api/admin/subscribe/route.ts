@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req?: NextRequest) {
+export async function POST(req: NextRequest) {
   if (!req || req.headers.get("origin") !== new URL(req.url).origin) {
     return NextResponse.json({ error: "same-origin request required" }, { status: 403 });
   }

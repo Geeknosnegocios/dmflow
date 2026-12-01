@@ -13,7 +13,7 @@ function fixture({ active = false, lookupError = false, found = true, signatureV
   const account = { id: receiveOnly ? '40e19ad6-aee2-4197-ae0d-73a5570f9ccf' : 'fixture-account', active, app_secret: 'fixture-secret',
     ig_username: 'andrey.geek', ig_business_id: '17841466323195661', app_id: '2244869129392110' };
   const forbidden = () => { throw new Error('Unexpected outbound work'); };
-  const db = { from(table) {
+  const db = { rpc: async (name) => { assert.equal(name, 'record_instagram_inbound'); return { data: [{ is_first_dm: true }], error: null }; }, from(table) {
     assert.ok((emptyRules ? ['accounts','raw_webhooks','rules','events','dm_senders'] : ['accounts', 'raw_webhooks']).includes(table), `Unexpected processing: ${table}`);
     const filters = [];
     state.queries.push({ table, filters });
@@ -82,8 +82,8 @@ test('webhook verification accepts the correct token for an inactive account wit
 test('active account with zero rules cannot send for comment, first DM or story reply', async () => {
   for (const entry of [
     {id:'fixture-ig',changes:[{field:'comments',value:{id:'comment',text:'KEYWORD'}}]},
-    {id:'fixture-ig',messaging:[{sender:{id:'person'},recipient:{id:'fixture-ig'},message:{mid:'message',text:'hello'}}]},
-    {id:'fixture-ig',messaging:[{sender:{id:'person'},recipient:{id:'fixture-ig'},message:{mid:'story-message',text:'hello',reply_to:{story:{id:'story'}}}}]},
+    {id:'fixture-ig',messaging:[{timestamp:Date.now()-1000,sender:{id:'person'},recipient:{id:'fixture-ig'},message:{mid:'message',text:'hello'}}]},
+    {id:'fixture-ig',messaging:[{timestamp:Date.now()-1000,sender:{id:'person'},recipient:{id:'fixture-ig'},message:{mid:'story-message',text:'hello',reply_to:{story:{id:'story'}}}}]},
   ]) {
     const f=fixture({active:true,emptyRules:true});
     const response=await f.route.POST(new Request('https://fixture.test/',{method:'POST',body:JSON.stringify({entry:[entry]})}));

@@ -14,7 +14,7 @@ function loadRoute(path, stubs, fetchImpl = async () => { throw new Error('Unexp
   vm.runInNewContext(compiled, {
     module, exports: module.exports, require: id => id in stubs ? stubs[id] : require(id),
     URL, URLSearchParams, Request, Response, AbortSignal, console: logger, Buffer,
-    process: { env: { META_IG_APP_ID: 'fixture-app', META_IG_APP_SECRET: 'fixture-secret' } }, fetch: fetchImpl,
+    process: { env: { META_IG_APP_ID: 'fixture-app', META_IG_APP_SECRET: 'fixture-secret', CRON_SECRET: 'fixture-cron' } }, fetch: fetchImpl,
   }, { filename: path });
   return module.exports;
 }
@@ -172,7 +172,7 @@ test('followup route defers inactive and mismatched rules without sending or con
       '@/lib/tracking': { resolveBaseUrl: () => 'https://example.test', buildTrackedButtons: async () => { throw new Error('Unexpected tracking'); } },
       '@/lib/placeholders': { interpolate: value => value }, '@/lib/instagram-connection': connection,
     });
-    const response = await route.GET(new Request('https://dmflow.vercel.app/api/cron/run-followups'));
+    const response = await route.GET(new Request('https://dmflow.vercel.app/api/cron/run-followups', { headers: { authorization: 'Bearer fixture-cron' } }));
     assert.equal((await response.json()).results[0].status, 'deferred');
     assert.equal(sends, 0); assert.equal(writes, 0);
   }
@@ -223,6 +223,6 @@ for (const mismatch of [false, true]) test(`fifty ${mismatch ? 'cross-account' :
     '@/lib/tracking': { resolveBaseUrl: () => 'https://example.test', buildTrackedButtons: async () => [] },
     '@/lib/placeholders': { interpolate: value => value }, '@/lib/instagram-connection': connection,
   });
-  await route.GET(new Request('https://dmflow.vercel.app/api/cron/run-followups'));
+  await route.GET(new Request('https://dmflow.vercel.app/api/cron/run-followups', { headers: { authorization: 'Bearer fixture-cron' } }));
   assert.equal(sent, 1);
 });
