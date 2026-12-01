@@ -43,7 +43,7 @@ function callbackFixture(options = {}) {
     if (options.failFetch === state.fetches) {
       if (options.networkError) throw new Error('fixture-secret fixture-short-token fixture-long-token code=fixture');
       if (options.invalidJson) return new Response('fixture-secret', { status: 502 });
-      return Response.json({ error: { code: 190, error_subcode: 460, message: 'fixture-secret fixture-short-token code=fixture' } }, { status: 400 });
+      return Response.json({ error: { code: 190, error_subcode: 460, message: options.providerMessage ?? 'fixture-secret fixture-short-token code=fixture' } }, { status: 400 });
     }
     if (state.fetches === 1) {
       assert.equal(init.body.get('redirect_uri'), 'https://dmflow.vercel.app/auth/instagram/callback');
@@ -81,6 +81,21 @@ test('callback identifies each failed boundary with allowlisted diagnostics and 
     const output = JSON.stringify(f.state.logs) + result.headers.get('location');
     for (const secret of ['fixture-secret', 'fixture-short-token', 'fixture-long-token', 'code=fixture', 'wrong-account']) assert.equal(output.includes(secret), false);
     assert.equal(f.jar.has('dmflow_selected_account'), false);
+  }
+});
+
+test('provider failure reasons use a fixed vocabulary instead of echoing provider text', async () => {
+  for (const [providerMessage, reason] of [
+    ['Invalid client_secret fixture-secret', 'app_credentials'],
+    ['Invalid platform app fixture-secret', 'app_identity'],
+    ['Cannot parse access token fixture-secret', 'access_token'],
+    ['Unsupported get request fixture-secret', 'unsupported_request'],
+    ['fixture-secret', 'unclassified'],
+  ]) {
+    const f = callbackFixture({ failFetch: 2, providerMessage });
+    await f.route.GET(f.request);
+    assert.equal(f.state.logs.at(-1)?.[1].provider_reason, reason);
+    assert.equal(JSON.stringify(f.state.logs).includes('fixture-secret'), false);
   }
 });
 
