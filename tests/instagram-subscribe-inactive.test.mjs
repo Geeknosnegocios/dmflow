@@ -28,7 +28,7 @@ function fixture(options = {}) {
     if (options.providerError) return Response.json({ error: { message: 'fixture-token fixture-secret' } }, { status: 400 });
     if (url.includes('/me?')) return Response.json({ id: 'scoped', user_id: options.wrongIdentity ? 'wrong' : account.ig_business_id, username: 'andrey.geek' });
     if (init.method === 'POST') return Response.json({ success: !options.rejected });
-    return Response.json({ data: options.extraFields ? [{ id: account.app_id, subscribed_fields: ['comments', 'messages', 'messaging_seen'] }] : [] });
+    return Response.json({ data: options.opaqueApp ? [{ id: 'opaque-provider-id', subscribed_fields: ['comments', 'messages'] }] : options.extraFields ? [{ id: account.app_id, subscribed_fields: ['comments', 'messages', 'messaging_seen'] }] : [] });
   };
   const rollout = load('lib/instagram-webhook-rollout.ts', {}, fetch);
   const route = load('app/api/admin/subscribe/route.ts', {
@@ -115,4 +115,12 @@ test('authenticated receipt inspection filters to the approved inactive account 
     ['ig_object_id', '17841466323195661'], ['matched_account_id', account.id],
   ]);
   assert.equal(f.calls.length, 0);
+});
+
+test('readback accepts a sole provider subscription with an opaque ID instead of mistaking it for the OAuth client ID', async () => {
+  const f = fixture({ opaqueApp: true });
+  const response = await f.route.POST(f.request());
+  const body = await response.json();
+  assert.equal(body.readback_confirmed, true);
+  assert.deepEqual(body.observed_fields, ['comments', 'messages']);
 });
