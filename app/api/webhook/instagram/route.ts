@@ -57,7 +57,6 @@ export async function GET(req: NextRequest) {
     .from("accounts")
     .select("id")
     .eq("verify_token", token)
-    .eq("active", true)
     .limit(1)
     .maybeSingle();
 
@@ -118,7 +117,9 @@ export async function POST(req: NextRequest) {
       .limit(1)
       .maybeSingle<Account>();
 
-    if (!account) continue;
+    // Callback verification does not enable automation. Keep the query filter
+    // and fail closed here before any comment/message handler or outbound work.
+    if (account?.active !== true) continue;
 
     const sigValid = verifyMetaSignature(rawBody, signature, account.app_secret);
     await sb
